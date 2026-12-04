@@ -1,4 +1,4 @@
-name: 前端检查
+name: CI
 
 on:
   pull_request:
@@ -14,31 +14,33 @@ concurrency:
 
 jobs:
   frontend:
-    name: frontend
+    name: Frontend Checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: |
             package-lock.json
             web/package-lock.json
-      - name: 安装前端与集成测试依赖
+      - name: Install frontend and integration test dependencies
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm --prefix web ci --ignore-scripts --no-audit --no-fund
-      - name: 确认浏览器可执行
+      - name: Verify browser executable
         run: |
           chrome=$(command -v google-chrome || command -v google-chrome-stable)
           test -x "$chrome"
           "$chrome" --version
           printf 'WEBSPEAK_TEST_CHROME=%s\n' "$chrome" >> "$GITHUB_ENV"
-      - name: 前端测试
+      - name: Run frontend tests
         run: npm run test:frontend
-      - name: 前端构建
+      - name: Build frontend
         run: npm run web:build
