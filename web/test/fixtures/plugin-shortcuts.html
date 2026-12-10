@@ -64,13 +64,21 @@ try {
   const frame = document.querySelector(".ws-plugin-browser iframe");
   const panel = document.querySelector(".ws-plugin-window");
   expect(frame && shown(panel), "shortcut failed to launch the plugin");
-  shortcut().click();
+  expect(document.activeElement === panel, "the plugin window did not receive focus");
+  panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await nextTick();
+  expect(document.activeElement === shortcut(), "Escape did not restore focus to the pinned shortcut");
   expect(!shown(panel), "shortcut failed to minimize");
   expect(document.querySelector("iframe") === frame, "minimize discarded the running iframe");
   shortcut().click();
   await nextTick();
   expect(shown(panel) && document.querySelector("iframe") === frame && opens === 1, "restore reloaded the plugin");
+
+  shortcut().click();
+  await nextTick();
+  expect(!shown(panel) && document.querySelector("iframe") === frame, "the pinned shortcut no longer toggles minimization");
+  shortcut().click();
+  await nextTick();
 
   const title = document.querySelector(".ws-plugin-titlebar");
   const before = panel.getBoundingClientRect();
@@ -90,6 +98,7 @@ try {
   expect(document.querySelector("iframe") === frame, "rail relocation discarded the running iframe");
   document.querySelector(".ws-plugin-close").click();
   await nextTick();
+  expect(document.activeElement === shortcut(), "closing after rail relocation did not focus the live shortcut");
   expect(!document.querySelector("iframe") && shortcut(), "close removed the pinned shortcut or retained the iframe");
   shortcut().click();
   await sleep(80);

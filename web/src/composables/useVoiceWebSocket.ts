@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../../../src/shared/product.js";
 import { createRemotePlayback } from "../voice/remote-playback.js";
 import { createMicrophoneTest } from "../voice/microphone-test.js";
 import { createMicrophoneCaptureFactory, type MicrophoneCapture, type MicrophoneProcessingSettings } from "../voice/microphone-capture.js";
@@ -540,7 +541,7 @@ export function useVoiceWebSocket() {
     callMediaSession.sync({ active: state.connected && backgroundCallAvailable.value,
       muted: microphoneMuted.value || inputVolume.value === 0,
       microphoneReady: track?.readyState === "live",
-      outputMuted: outputMuted.value, title: serverInfo.value?.name || "WebSpeak" });
+      outputMuted: outputMuted.value, title: serverInfo.value?.name || PRODUCT_NAME });
   }
   watch([() => state.connected, backgroundCallAvailable, microphoneMuted, inputVolume, outputMuted, serverInfo], syncCallMediaSession);
   function recordBackgroundCapture(reason: string): void {

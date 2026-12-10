@@ -227,6 +227,7 @@ try {
   const builtInButton = visibleButtons().find((button) => button.getAttribute("data-ws-recovery-action") === "built-in");
   const libraryButton = visibleButtons().find((button) => button.getAttribute("data-ws-recovery-action") === "library");
   builtInButton?.click();
+  libraryButton?.focus();
   libraryButton?.click();
   const clicks = {
     builtIn: hostBuiltInSkinRequests.value === builtInBefore + 1,
@@ -238,10 +239,30 @@ try {
   const panel = document.querySelector('[data-ws-part="host.plugins.overlay"]');
   const whilePanelOpen = { ...snapshot(), panelVisible: isVisible(panel) };
   // On a narrow viewport the real library window covers the recovery anchor.
-  // Close it after checking the fallback so the remaining cases exercise a clear anchor.
-  panel?.querySelector(".ws-plugin-close")?.click();
+  // Dismiss it with Escape after checking the fallback so the anchor is clear again.
+  const panelFocusedOnOpen = document.activeElement === panel;
+  panel?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await nextTick();
   await sleep(1100);
+  const afterLibraryEscape = {
+    focusedOnOpen: panelFocusedOnOpen,
+    panelVisible: isVisible(panel),
+    focusAction: layer.shadow.activeElement?.getAttribute("data-ws-recovery-action"),
+    focusVisible: isVisible(layer.shadow.activeElement),
+  };
+
+  let ordinaryLauncherRestored;
+  if (mode === "capsule") {
+    const ordinaryLauncher = launcher();
+    ordinaryLauncher?.focus();
+    ordinaryLauncher?.click();
+    await nextTick();
+    await sleep(80);
+    const focusedOnOpen = document.activeElement === panel;
+    panel?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await nextTick();
+    ordinaryLauncherRestored = focusedOnOpen && document.activeElement === ordinaryLauncher;
+  }
 
   // Long labels in de/ru/ja have to remain readable, inside the viewport and
   // above the host hit-target floor, without the two toolbars covering each
@@ -322,6 +343,8 @@ try {
     initial,
     clicks,
     whilePanelOpen,
+    afterLibraryEscape,
+    ordinaryLauncherRestored,
     languages,
     afterSwitch,
     fallback,

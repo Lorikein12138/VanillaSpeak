@@ -6,7 +6,7 @@
         <span v-if="presentation === 'drawer-side'">{{ tr('title') }}</span>
       </button>
       <template v-if="inlinePinnedApps.length">
-        <button v-for="entry in inlinePinnedApps" :key="entry.manifest.id" type="button" class="header-action ws-plugin-toolbar-shortcut" :class="{ active: isAppOpen(entry.manifest.id), running: isAppRunning(entry.manifest.id) }" data-ws-part="voice.plugin-launcher.shortcut" :data-ws-state="isAppOpen(entry.manifest.id) ? 'open' : isAppRunning(entry.manifest.id) ? 'minimized' : 'idle'" :disabled="busy || entry.runtime.state === 'failed'" :title="entry.runtime.error || entry.manifest.name" :aria-label="entry.manifest.name" :aria-pressed="isAppOpen(entry.manifest.id)" @click="toggleShortcut(entry.manifest.id)">
+        <button v-for="entry in inlinePinnedApps" :key="entry.manifest.id" type="button" class="header-action ws-plugin-toolbar-shortcut" :class="{ active: isAppOpen(entry.manifest.id), running: isAppRunning(entry.manifest.id) }" data-ws-part="voice.plugin-launcher.shortcut" :data-ws-state="isAppOpen(entry.manifest.id) ? 'open' : isAppRunning(entry.manifest.id) ? 'minimized' : 'idle'" :disabled="busy || entry.runtime.state === 'failed'" :title="entry.runtime.error || entry.manifest.name" :aria-label="entry.manifest.name" :aria-pressed="isAppOpen(entry.manifest.id)" :data-ws-plugin-shortcut-id="entry.manifest.id" @click="toggleShortcut(entry.manifest.id, $event)">
           <span class="ws-plugin-drawer-mark" aria-hidden="true">{{ entry.manifest.name.slice(0, 1).toUpperCase() }}</span>
           <span v-if="presentation === 'drawer-side'">{{ entry.manifest.name }}</span>
         </button>
@@ -29,7 +29,7 @@
   </Teleport>
   <Teleport v-if="railTarget" :to="railTarget">
     <div v-if="thirdPartyAllowed && connected && sessionToken && pinnedApps.length" class="ws-plugin-rail" data-ws-part="voice.plugin-rail.list" :data-theme="theme" role="group" :aria-label="tr('title')">
-      <button v-for="entry in pinnedApps" :key="entry.manifest.id" type="button" class="ws-plugin-rail-app" :class="{ active: isAppOpen(entry.manifest.id), running: isAppRunning(entry.manifest.id) }" data-ws-part="voice.plugin-rail.app" :data-ws-state="isAppOpen(entry.manifest.id) ? 'open' : isAppRunning(entry.manifest.id) ? 'minimized' : 'idle'" :disabled="busy || entry.runtime.state === 'failed'" :title="entry.runtime.error || entry.manifest.name" :aria-label="entry.manifest.name" :aria-pressed="isAppOpen(entry.manifest.id)" @click="toggleShortcut(entry.manifest.id)">
+      <button v-for="entry in pinnedApps" :key="entry.manifest.id" type="button" class="ws-plugin-rail-app" :class="{ active: isAppOpen(entry.manifest.id), running: isAppRunning(entry.manifest.id) }" data-ws-part="voice.plugin-rail.app" :data-ws-state="isAppOpen(entry.manifest.id) ? 'open' : isAppRunning(entry.manifest.id) ? 'minimized' : 'idle'" :disabled="busy || entry.runtime.state === 'failed'" :title="entry.runtime.error || entry.manifest.name" :aria-label="entry.manifest.name" :aria-pressed="isAppOpen(entry.manifest.id)" :data-ws-plugin-shortcut-id="entry.manifest.id" @click="toggleShortcut(entry.manifest.id, $event)">
         <span class="ws-plugin-rail-mark" aria-hidden="true">{{ entry.manifest.name.slice(0, 1).toUpperCase() }}</span>
         <span v-if="isAppRunning(entry.manifest.id)" class="ws-plugin-rail-dot" aria-hidden="true" />
         <span class="ws-plugin-rail-tooltip" aria-hidden="true"><strong>{{ entry.manifest.name }}</strong></span>
@@ -83,7 +83,7 @@ import { pluginTranslations, type PluginTextKey } from '../i18n/plugins.js';
 import { pluginWindowTranslations } from '../i18n/plugin-window.js';
 import type { SiteLanguage } from '../../../src/site-copy.js';
 import { thirdPartyAllowed } from '../services/instance-authorization.js';
-import { isHostPartHidden, isHostPartVisuallyReachable, isInlineLibraryEntryVisible, pluginLibraryRequests } from '../services/host-chrome.js';
+import { focusHostButton, isHostPartHidden, isHostPartVisuallyReachable, isInlineLibraryEntryVisible, pluginLibraryRequests, takePluginLibraryReturnFocus } from '../services/host-chrome.js';
 import type { SkinPluginWidgetOptions } from '../../../src/shared/skin-plugin.js';
 import { bindFloatingAvoidance, type FloatingAvoidance, type FloatingPosition } from '../services/host-floating-placement.js';
 import { clampDraggedPluginWindowPosition, clampInitialPluginWindowPosition } from '../services/plugin-window-geometry.js';
@@ -117,6 +117,7 @@ let epoch = 0, pending: AbortController | undefined, opening: { client: PluginAp
 let drag: { id: number; x: number; y: number; left: number; top: number; handle: HTMLElement; moved: boolean } | undefined;
 let resizeObserver: ResizeObserver | undefined;
 let hasCustomPosition = false;
+let returnFocus: (() => boolean) | undefined;
 const browserFeatures = computed(() => {
   const policy = (document as Document & { featurePolicy?: { features(): string[] } }).featurePolicy;
   const features = policy?.features() ?? ['fullscreen', 'autoplay', 'camera', 'microphone', 'display-capture', 'clipboard-read', 'clipboard-write', 'geolocation', 'screen-wake-lock'];
@@ -140,10 +141,12 @@ async function refresh() {
 function toggle() {
   if (props.presentation === 'dialog') {
     if (visible.value && dialogLibrary.value) { minimize(); return; }
+    returnFocus = () => focusHostButton(launcher.value);
     openLibraryDialog();
     return;
   }
-  if (drawerOpen.value) { drawerOpen.value = false; return; }
+  if (drawerOpen.value) { drawerOpen.value = false; returnFocus = undefined; return; }
+  returnFocus = () => focusHostButton(launcher.value);
   openDrawer();
 }
 function openDrawer() {
@@ -167,7 +170,7 @@ function dismissDrawer(event: KeyboardEvent) {
   if (!drawerOpen.value) return;
   event.stopPropagation();
   drawerOpen.value = false;
-  launcher.value?.focus();
+  restoreEntryFocus();
 }
 function closeDrawerOutside(event: PointerEvent) {
   if (drawerOpen.value && toolbar.value && !event.composedPath().includes(toolbar.value)) drawerOpen.value = false;
@@ -182,8 +185,15 @@ function fitDrawer() {
 }
 function isAppRunning(id: string) { return current.value?.manifest.id === id; }
 function isAppOpen(id: string) { return isAppRunning(id) && visible.value && appView.value; }
-function toggleShortcut(id: string) {
+function toggleShortcut(id: string, event: MouseEvent) {
   if (!thirdPartyAllowed.value || !props.connected || !props.sessionToken || busy.value) return;
+  const trigger = event.currentTarget;
+  returnFocus = () => {
+    if (trigger instanceof HTMLButtonElement && focusHostButton(trigger)) return true;
+    const target = props.railTarget ?? toolbar.value;
+    const button = target?.querySelector<HTMLButtonElement>('button[data-ws-plugin-shortcut-id="' + CSS.escape(id) + '"]');
+    return focusHostButton(button);
+  };
   if (isAppOpen(id)) { minimize(); return; }
   if (isAppRunning(id)) {
     drawerOpen.value = false;
@@ -197,10 +207,24 @@ function toggleShortcut(id: string) {
   dialogLibrary.value = false;
   void launch(id);
 }
+function restoreEntryFocus() {
+  const restore = returnFocus;
+  returnFocus = undefined;
+  const previous = document.activeElement;
+  const owner = epoch;
+  void nextTick(() => {
+    if (owner !== epoch) return;
+    if (visible.value || drawerOpen.value || !thirdPartyAllowed.value || !props.connected || !props.sessionToken) return;
+    if (document.activeElement !== previous && document.activeElement !== document.body) return;
+    if (!restore?.()) focusHostButton(launcher.value);
+  });
+}
 function minimize() {
   endDrag();
-  visible.value = false;
-  if (launcher.value && isHostPartVisuallyReachable('host.plugins.launcher')) launcher.value.focus();
+  if (visible.value) {
+    visible.value = false;
+    restoreEntryFocus();
+  }
 }
 function close() {
   drawerOpen.value = false;
@@ -212,6 +236,8 @@ function close() {
   minimize();
 }
 function resetSession() {
+  returnFocus = undefined;
+  visible.value = false;
   close();
   available.value = [];
 }
@@ -298,7 +324,9 @@ watch(() => props.language, appearance); watch(theme, appearance);
 // Trusted recovery entry (host chrome / skin menu) keeps the application
 // library reachable when a skin hides the toolbar launcher.
 watch(pluginLibraryRequests, () => {
+  const restore = takePluginLibraryReturnFocus();
   if (!thirdPartyAllowed.value || !props.connected || !props.sessionToken) return;
+  returnFocus = restore;
   if (props.presentation !== 'dialog' && isHostPartVisuallyReachable('host.plugins.launcher')) openDrawer();
   else openLibraryDialog();
 });

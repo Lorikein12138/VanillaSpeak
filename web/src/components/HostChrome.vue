@@ -198,6 +198,7 @@ import {
   isHostPartVisuallyReachable,
   isRecoveryShortcut,
   isThirdPartySkinActive,
+  focusHostButton,
   openPluginLibrary,
   requestBuiltInSkin,
   setInlineLibraryEntryVisible,
@@ -611,9 +612,17 @@ function bindToolbarEntry(
       if (!slotted || !presentation.value.toolbar.visible) syncRecoveryPopover(control, false);
     },
     onModeChange: change => {
+      const active = layer?.shadow.activeElement;
       mode.value = change.mode;
       syncPopover();
       syncToolbarPopovers();
+      if (active instanceof HTMLButtonElement && active.matches(libraryButtonSelector)) {
+        void nextTick(() => {
+          if (document.activeElement === document.body || layer?.shadow.activeElement === active) {
+            restoreLibraryFocus(active);
+          }
+        });
+      }
     },
   }));
 }
@@ -722,9 +731,29 @@ function useBuiltInSkin() {
   requestBuiltInSkin();
 }
 
-function openLibrary() {
+const libraryButtonSelector = '[data-ws-recovery-action="library"]';
+
+function restoreLibraryFocus(trigger?: HTMLButtonElement) {
+  if (!layer || !props.pluginLibraryAvailable || !thirdPartyAllowed.value) return false;
+  syncPopover();
+  syncToolbarPopovers();
+  const docked = (groupToolbarElement.value ?? libraryToolbarElement.value)
+    ?.querySelector<HTMLButtonElement>(libraryButtonSelector);
+  if (focusHostButton(trigger) || focusHostButton(docked)) return true;
+
+  const capsule = recoveryPopover.value;
+  const button = capsule?.querySelector<HTMLButtonElement>(libraryButtonSelector);
+  if (focusHostButton(button)) return true;
+  if (!button?.isConnected || !capsuleVisible.value) return false;
+  // Focus reveals the buttons in a compact capsule.
+  capsule?.focus({ preventScroll: true });
+  return focusHostButton(button);
+}
+
+function openLibrary(event: MouseEvent) {
+  const trigger = event.currentTarget;
   onRecoveryEscape();
-  openPluginLibrary();
+  openPluginLibrary(() => restoreLibraryFocus(trigger instanceof HTMLButtonElement ? trigger : undefined));
 }
 
 function onKeydown(event: KeyboardEvent) {

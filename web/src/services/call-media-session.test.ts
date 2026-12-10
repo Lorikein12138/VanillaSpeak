@@ -7,7 +7,8 @@ function fixture(t: TestContext, unsupported = false) {
   const original = Object.getOwnPropertyDescriptor(globalThis, "MediaMetadata");
   Object.defineProperty(globalThis, "MediaMetadata", { configurable: true, value: class {
     title: string;
-    constructor(init: { title: string }) { this.title = init.title; }
+    artist: string;
+    constructor(init: { title: string; artist: string }) { this.title = init.title; this.artist = init.artist; }
   } });
   t.after(() => {
     if (original) Object.defineProperty(globalThis, "MediaMetadata", original);
@@ -40,6 +41,7 @@ test("call media controls are opt-in, reflect mute, and restore OS state on rele
   f.sync();
   assert.equal(f.audioSession.type, "play-and-record");
   assert.equal(f.session.metadata?.title, "Test room");
+  assert.equal(f.session.metadata?.artist, "VanillaSpeak");
   f.handlers.get("play")!();
   f.handlers.get("pause")!();
   f.handlers.get("togglemicrophone")!();

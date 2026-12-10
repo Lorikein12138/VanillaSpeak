@@ -1118,12 +1118,22 @@ test("native remote playback does not wait for a suspended capture context to re
   assert.equal(plays, 1);
 });
 
-test("OS playback resume and page restoration never unmute a native call", async () => {
+test("OS playback resume and page restoration never unmute a native call", async t => {
+  const initialMetadata = Object.getOwnPropertyDescriptor(globalThis, "MediaMetadata");
+  Object.defineProperty(globalThis, "MediaMetadata", { configurable: true, value: class {
+    constructor(init) { Object.assign(this, init); }
+  } });
+  t.after(() => {
+    if (initialMetadata) Object.defineProperty(globalThis, "MediaMetadata", initialMetadata);
+    else Reflect.deleteProperty(globalThis, "MediaMetadata");
+  });
   const handlers = new Map();
   navigator.mediaSession = { metadata: null, playbackState: "none", setActionHandler: (action, handler) => handlers.set(action, handler) };
   navigator.audioSession = { type: "auto" };
   document.visibilityState = "hidden";
   const { peer } = await connectWebRtc();
+  assert.equal(navigator.mediaSession.metadata?.title, "VanillaSpeak");
+  assert.equal(navigator.mediaSession.metadata?.artist, "VanillaSpeak");
   const rawTrack = peer.sender.track;
   handlers.get("pause")();
   await nextTurn();

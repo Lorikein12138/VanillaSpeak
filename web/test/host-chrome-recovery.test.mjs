@@ -912,6 +912,7 @@ test("real PluginPanel launcher is de-duplicated by group and split toolbars on 
   observableButtons(group.initial, "group desktop");
   assert.equal(group.clicks.builtIn, true);
   assert.equal(group.clicks.library, true);
+  assert.deepEqual(group.afterLibraryEscape, { focusedOnOpen: true, panelVisible: false, focusAction: "library", focusVisible: true });
   assert.equal(group.afterSwitch.toolbars[0].open, true, "the toolbar did not survive the page switch");
   assert.equal(group.afterSwitch.alignedWithVoiceAnchor, true);
   assert.equal(group.afterSwitch.resolvedVoice, "voice-anchor");
@@ -969,6 +970,7 @@ test("real PluginPanel launcher is de-duplicated by group and split toolbars on 
   assert.equal(capsule.initial.launcherVisible, true);
   assert.equal(capsule.initial.launcherCount, 1);
   assert.equal(capsule.initial.inlineFlag, false);
+  assert.equal(capsule.ordinaryLauncherRestored, true);
 
   // Real 320px viewport: group labels wrap and stay tappable; split falls back
   // to a visible capsule for the action that would cover its sibling toolbar.
@@ -982,6 +984,7 @@ test("real PluginPanel launcher is de-duplicated by group and split toolbars on 
   observableButtons(narrowGroup.initial, "group 320px");
   assert.equal(narrowGroup.clicks.builtIn, true);
   assert.equal(narrowGroup.clicks.library, true);
+  assert.deepEqual(narrowGroup.afterLibraryEscape, { focusedOnOpen: true, panelVisible: false, focusAction: "library", focusVisible: true });
   for (const lang of ["de", "ru", "ja"]) {
     observableButtons({ visibleActions: narrowGroup.languages[lang] }, `${lang} group 320px`);
   }
@@ -1018,6 +1021,7 @@ test("real PluginPanel launcher is de-duplicated by group and split toolbars on 
   assert.deepEqual(narrowSplit.whilePanelOpen.capsuleActions, ["built-in", "library", "disable"]);
   observableButtons(narrowSplit.whilePanelOpen, "split 320px while library covers the anchor");
   assert.equal(narrowSplit.whilePanelOpen.visibleLibraryEntries, 1);
+  assert.deepEqual(narrowSplit.afterLibraryEscape, { focusedOnOpen: true, panelVisible: false, focusAction: "library", focusVisible: true });
   for (const lang of ["de", "ru", "ja"]) {
     observableButtons({ visibleActions: narrowSplit.languages[lang] }, `${lang} split 320px`);
   }

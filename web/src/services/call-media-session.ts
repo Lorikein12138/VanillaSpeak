@@ -1,3 +1,5 @@
+import { PRODUCT_NAME } from "../../../src/shared/product.js";
+
 interface CallSnapshot {
   active: boolean;
   muted: boolean;
@@ -138,7 +140,7 @@ export function createCallMediaSession(actions: CallActions, target: Partial<Cal
     recordingCategory();
     if (session) safely(() => {
       if (!metadata || metadata.title !== snapshot.title) {
-        metadata = new MediaMetadata({ title: snapshot.title, artist: 'WebSpeak' });
+        metadata = new MediaMetadata({ title: snapshot.title, artist: PRODUCT_NAME });
         session.metadata = metadata;
       }
       session.playbackState = snapshot.outputMuted ? 'paused' : 'playing';

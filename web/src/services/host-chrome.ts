@@ -70,7 +70,10 @@ export function activeHostSlot(part: string): SkinChromeSlot | undefined {
 export function isHostPartVisuallyReachable(part: string): boolean {
   if (typeof document === "undefined" || typeof window === "undefined") return true;
   const element = document.querySelector(`[data-ws-part="${part}"]`);
-  if (!element) return false;
+  return element ? isHostElementVisuallyReachable(element) : false;
+}
+
+function isHostElementVisuallyReachable(element: Element): boolean {
   const style = window.getComputedStyle(element);
   const rect = element.getBoundingClientRect();
   return isHostPartReachable({
@@ -85,12 +88,28 @@ export function isHostPartVisuallyReachable(part: string): boolean {
   });
 }
 
-/** A monotonically increasing request counter; PluginPanel watches it. */
+export function focusHostButton(button: HTMLButtonElement | null | undefined): boolean {
+  if (!button?.isConnected || button.disabled || !isHostElementVisuallyReachable(button)) return false;
+  button.focus({ preventScroll: true });
+  const root = button.getRootNode();
+  return (root instanceof ShadowRoot ? root.activeElement : button.ownerDocument.activeElement) === button;
+}
+
+/** The request counter wakes PluginPanel, which takes the current return target. */
 const libraryRequests = ref(0);
 export const pluginLibraryRequests = readonly(libraryRequests);
 
-export function openPluginLibrary(): void {
+let libraryReturnFocus: (() => boolean) | undefined;
+
+export function openPluginLibrary(restoreFocus: () => boolean): void {
+  libraryReturnFocus = restoreFocus;
   libraryRequests.value += 1;
+}
+
+export function takePluginLibraryReturnFocus(): (() => boolean) | undefined {
+  const restoreFocus = libraryReturnFocus;
+  libraryReturnFocus = undefined;
+  return restoreFocus;
 }
 
 /**
