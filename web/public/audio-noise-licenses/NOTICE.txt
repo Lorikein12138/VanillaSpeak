@@ -1,0 +1,35 @@
+Audio noise suppression
+
+The browser build distributes @sapphi-red/web-noise-suppressor 0.4.0
+as same-origin resources. The versions below describe the components inside
+that package.
+
+web-noise-suppressor 0.4.0
+Copyright (c) 2022 翠 / green
+https://github.com/sapphi-red/web-noise-suppressor/tree/v0.4.0
+See Web-Noise-Suppressor-MIT.txt.
+
+gtcrn-wasm 0.0.3
+Copyright (c) 2026 sapphi-red
+https://github.com/sapphi-red/gtcrn-wasm/tree/v0.0.3
+See GTCRN-WASM-MIT.txt.
+
+GTCRN model embedded in gtcrn.wasm
+Copyright (c) 2024 Rong Xiaobin
+https://github.com/Xiaobin-Rong/gtcrn
+See GTCRN-Model-MIT.txt.
+
+PFFFT / FFTPACK and UCAR code embedded in gtcrn.wasm
+The bundled attribution and permission notice are in PFFFT.txt.
+https://github.com/sapphi-red/gtcrn-wasm/tree/v0.0.3#license
+
+@shiguredo/rnnoise-wasm 2022.2.0
+Copyright Shiguredo Inc.
+https://github.com/shiguredo/rnnoise-wasm/tree/2022.2.0
+The package includes the patch shipped by web-noise-suppressor.
+See RNNoise-WASM-Apache-2.0.txt.
+
+RNNoise used by Shiguredo's 2022.2.0 wrapper
+https://github.com/shiguredo/rnnoise/tree/2022.1.0
+See RNNoise-BSD-3-Clause.txt for the Shiguredo, Mozilla, Jean-Marc Valin,
+Xiph.Org Foundation, and Mark Borgerding copyright notices.

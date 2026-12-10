@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 3,
+  "packageType": "open-skin",
+  "id": "community.host-chrome-toolbar",
+  "name": "Host Chrome Toolbar",
+  "version": "1.1.2",
+  "author": "WebSpeak Community",
+  "license": "AGPL-3.0-only",
+  "description": "Minimal open skin that docks compact host-owned recovery icons into an available header slot.",
+  "entry": "skin.css",
+  "chrome": "chrome.json",
+  "minAppVersion": "0.3.4"
+}

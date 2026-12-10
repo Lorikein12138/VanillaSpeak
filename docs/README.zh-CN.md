@@ -14,7 +14,7 @@
 
 WebSpeak 是可自行部署的 TeamSpeak 3 / TeamSpeak 6 网页客户端与语音网关。用户通过浏览器加入语音、聊天和屏幕共享；部署者通过管理员控制台管理目标服务器、访问策略和数据。
 
-VanillaSpeak 基于 [WebSpeak v0.3.3 上游版本](#latest-release-notes)。本版同步皮肤恢复入口停靠、控件避让和受控样式。
+VanillaSpeak 基于 [WebSpeak v0.3.4 上游版本](#latest-release-notes)。本版同步自动后台音轨切换、GTCRN 降噪、可选 TURN、恢复工具栏与插件快捷入口。
 
 
 
@@ -129,7 +129,7 @@ docker compose up -d --build
 
 ### 上游发布参考
 
-[WebSpeak v0.3.3 发布页](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.3) 记录上游服务器包和 Android 测试 APK。VanillaSpeak 使用本页的 Compose 或源码步骤部署和更新，管理控制台只显示当前版本和部署方式。Android 源码构建见 [移动客户端说明](../mobile/README.md)。
+[WebSpeak v0.3.4 发布页](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4) 记录上游服务器包和 Android 测试 APK。VanillaSpeak 使用本页的 Compose 或源码步骤部署和更新，管理控制台只显示当前版本和部署方式。Android 源码构建见 [移动客户端说明](../mobile/README.md)。
 
 ### 源码运行
 
@@ -348,6 +348,15 @@ relay.example.com {
 以下更新日志记录上游 WebSpeak 的发布历史。
 
 <a id="latest-release-notes"></a>
+
+### [v0.3.4](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4) · 2026-12-09
+
+[源提交 · d3f06fea368853192dea2586c251d31d223ab757](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/d3f06fea368853192dea2586c251d31d223ab757)
+
+- 支持的 WebRTC 会话在后台切换到原始麦克风音轨。 [后台通话](./EXPERIMENTAL_BACKGROUND_CALLS.md)
+- 降噪提供关闭、浏览器、RNNoise、GTCRN 四档。没有保存偏好时默认使用 GTCRN。 [麦克风降噪](./MICROPHONE_DENOISE.md)
+- 管理员可为新会话配置语音模式与可选 TURN。 [语音与 TURN 配置](./CLOUDFLARE_TUNNEL_VOICE.md)
+
 
 ### [v0.3.3](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.3) · 2026-11-26
 

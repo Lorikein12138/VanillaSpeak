@@ -20,6 +20,8 @@ const raw = "https://raw.githubusercontent.com/example/skin";
 const manifest = { schemaVersion: 1, id: "community.store-test", name: "Store fixture", version: "1.0.0", author: "Fixture", license: "MIT", minAppVersion: "0.2.8", entry: "skin.css" };
 function fixture() {
   let version = "1.0.0";
+  // Metadata and download must describe identical bytes even across ZIP's
+  // two-second clock boundary or when CI schedules concurrent requests late.
   const archive = () => Buffer.from(zipSync({
     "manifest.json": strToU8(JSON.stringify({ ...manifest, version })),
     "skin.css": strToU8('[data-ws-part="voice.member"] { color: teal; }'),
@@ -51,6 +53,7 @@ async function registry(t: test.TestContext) {
   return new SkinRegistry(directory);
 }
 test("store installs exact verified packages and preserves enabled/default state on update", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 9).getTime() });
   const f = fixture(), store = new SkinStore("0.2.8", f.fetcher), skins = await registry(t);
   f.overrides.set(`${raw}/HEAD/skin.json`, () => Response.json({
     ...f.metadata(), name: "Catalog display name", author: "Catalog author", license: "MIT (code)",
@@ -58,6 +61,7 @@ test("store installs exact verified packages and preserves enabled/default state
   const entry = (await store.list()).entries[0];
   assert.equal(entry.compatible, true);
   const input = { id: entry.id, revision: entry.revision, installedVersion: null };
+  t.mock.timers.tick(2_100);
   await store.install(skins, input);
   assert.deepEqual(await skins.readArchive(entry.id), f.archive());
   const [installed] = await skins.list();
@@ -104,6 +108,32 @@ test("store rejects unsafe repositories, malformed/duplicate indexes and isolate
   const result = await new SkinStore("0.2.8", f.fetcher).list();
   assert.equal(result.entries[0].metadata, null);
   assert.equal(result.entries[0].error, "SKIN_STORE_UNAVAILABLE");
+});
+
+test("store skips index entries for skins bundled with the client and keeps the other skins", async () => {
+  const f = fixture();
+  f.index.skins.unshift({ id: "builtin.light", repository });
+  f.index.skins.push({ id: "builtin.dark", repository }, { id: "builtin.future-pack", repository: "not a repository" });
+  const result = await new SkinStore("0.3.4", f.fetcher).list();
+  assert.deepEqual(result.entries.map(entry => entry.id), [manifest.id], "bundled and builtin.-prefixed entries are dropped, other skins stay");
+  assert.equal(result.entries[0].error, null);
+  assert.ok(f.calls.length === 2, "skipped entries are never downloaded");
+});
+test("store still rejects malformed, duplicate or unsafe index entries after skipping bundled skins", async () => {
+  const cases: unknown[] = [
+    { schemaVersion: 2, skins: [{ id: manifest.id, repository }] },
+    { schemaVersion: 1, skins: "community.store-test" },
+    { schemaVersion: 1, skins: [{ id: "Bad Id", repository }] },
+    { schemaVersion: 1, skins: [{ id: manifest.id, repository }, { id: manifest.id, repository }] },
+    { schemaVersion: 1, skins: [{ id: "builtin.light", repository }, { id: "builtin.light", repository }] },
+    { schemaVersion: 1, skins: [{ id: "builtin.light", repository }, { id: manifest.id, repository: "https://example.com/skin" }] },
+    { schemaVersion: 1, skins: [null] },
+  ];
+  for (const index of cases) {
+    const f = fixture();
+    f.overrides.set(SKIN_STORE_INDEX_URL, () => Response.json(index));
+    await assert.rejects(new SkinStore("0.3.4", f.fetcher).list(), errorCode("SKIN_STORE_INVALID"), JSON.stringify(index));
+  }
 });
 test("store bounds downloads and validates checksum, package identity and metadata before saving", async t => {
   const f = fixture(), store = new SkinStore("0.2.8", f.fetcher), skins = await registry(t);
@@ -166,7 +196,8 @@ test("actual admin HTTP endpoints enforce authentication/CSRF and serialize comp
     assert.equal(response.status, 403);
   }
   const outcomes = await Promise.allSettled([api.installStoreSkin(input), api.installStoreSkin(input)]);
-  assert.equal(outcomes.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(outcomes.filter(result => result.status === "fulfilled").length, 1,
+    JSON.stringify(outcomes.map(result => result.status === "rejected" ? String(result.reason) : result.status)));
   assert.equal(outcomes.filter(result => result.status === "rejected").length, 1);
   assert.equal((await api.skins()).skins[0].id, entry.id);
   await api.setSkinEnabled(entry.id, false);

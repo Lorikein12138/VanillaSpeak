@@ -11,6 +11,8 @@ This VanillaSpeak snapshot imports WebSpeak v0.3.2 from the commit linked above.
 
 - 2026-11-28 · VanillaSpeak 同步 WebSpeak [v0.3.3](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.3)（源提交 [`9a12e2ee7b2033118aaf1f3495a3d890f679a6ad`](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/9a12e2ee7b2033118aaf1f3495a3d890f679a6ad)）的皮肤编译、恢复入口停靠、浮动避让、受控样式和文档示例。保留 VanillaSpeak 的品牌、日夜外观、语音界面、第三方扩展偏好、默认 ServerAdmin 隐藏和 CI；继续通过本项目源码或部署镜像更新，管理控制台只提供本地版本和部署状态。示例包随开发文档分发。VanillaSpeak incorporated WebSpeak v0.3.3 skin compilation, dockable recovery, floating control avoidance, protected style tokens and developer examples from the commit above. VanillaSpeak retains its branding, Day and Night themes, voice layout, extension preferences, filtering of the default ServerAdmin identity, and CI. Updates use this project's source or deployment image, while the admin console displays the local version and deployment status. Example packages are distributed with the developer docs.
 
+- 2026-12-10 · VanillaSpeak 同步 WebSpeak [v0.3.4](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4)（源提交 [`d3f06fea368853192dea2586c251d31d223ab757`](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/d3f06fea368853192dea2586c251d31d223ab757)）的自动后台音轨切换、GTCRN 降噪、语音与 TURN 配置，以及宿主恢复和插件停靠。内置外观为 Day 和 Night，第三方扩展须由用户授权，实例通过 VanillaSpeak 源码或部署镜像更新。VanillaSpeak incorporated automatic background audio routing, GTCRN suppression, voice and TURN settings, and dockable recovery controls and app shortcuts. The built-in themes are Day and Night, third-party extensions require user consent, and deployments update from VanillaSpeak source or their deployment image.
+
 WebSpeak 的版权及贡献归属原作者与贡献者。VanillaSpeak 的修改由其贡献者保有相应版权。第三方材料随附的许可与归属继续适用。Copyright in WebSpeak and its contributions remains with the original authors and contributors. VanillaSpeak contributors retain their respective copyright in their changes. Third-party materials retain their accompanying licenses and attribution.
 
 ## 贡献者 · Contributors
@@ -32,3 +34,5 @@ WebSpeak 的版权及贡献归属原作者与贡献者。VanillaSpeak 的修改�
 WebSpeak 使用 [AGPL-3.0-only](./LICENSE) 发布。第三方依赖的许可与归属见各自项目。
 
 WebSpeak is distributed under [AGPL-3.0-only](./LICENSE). Third-party dependencies retain their respective licenses and attribution.
+
+浏览器麦克风降噪许可正文随静态资源分发。Browser noise-suppression licenses ship with the static assets. [Noise-suppression notices](./web/public/audio-noise-licenses/NOTICE.txt)
