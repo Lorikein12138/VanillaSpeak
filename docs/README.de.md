@@ -14,7 +14,7 @@ Diese Seite enthält die ursprünglichen WebSpeak-Versionshinweise. Quellcode un
 
 WebSpeak ist ein selbst gehosteter Browserclient und ein Sprach-Gateway für TeamSpeak 3 und TeamSpeak 6. Nutzer verwenden Sprache, Chat und Bildschirmfreigabe im Browser; Betreiber verwalten Zielserver, Zugriff und Daten über die Webkonsole.
 
-VanillaSpeak basiert auf [WebSpeak v0.3.3 (Upstream)](#latest-release-notes) und übernimmt Skin-Slots, Kollisionsvermeidung und geschützte Stilvariablen.
+VanillaSpeak basiert auf [WebSpeak v0.3.4 (Upstream)](#latest-release-notes). Neu sind automatische Hintergrundaudio-Umschaltung, GTCRN, optionales TURN sowie Wiederherstellung und App-Verknüpfungen in der Symbolleiste.
 
 
 
@@ -114,7 +114,7 @@ docker compose up -d --build
 
 ### Upstream-Release
 
-Der [WebSpeak-Release v0.3.3](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.3) listet die Serverpakete und Android-Test-APKs des Upstream-Projekts. VanillaSpeak wird nach der Compose- oder Quellcode-Anleitung auf dieser Seite bereitgestellt und aktualisiert. Die Verwaltung zeigt die laufende Version und die Art der Bereitstellung. Siehe die [Android-Build-Anleitung](../mobile/README.md).
+Der [WebSpeak-Release v0.3.4](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4) listet die Serverpakete und Android-Test-APKs des Upstream-Projekts. VanillaSpeak wird nach der Compose- oder Quellcode-Anleitung auf dieser Seite bereitgestellt und aktualisiert. Die Verwaltung zeigt die laufende Version und die Art der Bereitstellung. Siehe die [Android-Build-Anleitung](../mobile/README.md).
 
 ### Aus dem Quellcode
 
@@ -325,6 +325,15 @@ Funktionale Plugins sind unabhängige Anwendungen mit Browserfunktionen und opti
 Die folgenden Versionshinweise beschreiben die ursprünglichen WebSpeak-Versionen.
 
 <a id="latest-release-notes"></a>
+
+### [v0.3.4](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4) · 2026-12-09
+
+[Quell-Commit · d3f06fea368853192dea2586c251d31d223ab757](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/d3f06fea368853192dea2586c251d31d223ab757)
+
+- Unterstützte WebRTC-Sitzungen verwenden im Hintergrund die ursprüngliche Mikrofonspur. [Hintergrundaudio](./EXPERIMENTAL_BACKGROUND_CALLS.md)
+- Zur Rauschunterdrückung stehen Aus, Browser, RNNoise und GTCRN zur Wahl. Ohne gespeicherte Einstellung ist GTCRN voreingestellt. [Rauschunterdrückung](./MICROPHONE_DENOISE.md)
+- Die Verwaltung kann Sprachprofile und optionales TURN für neue Sitzungen konfigurieren. [Sprach- und TURN-Einstellungen](./CLOUDFLARE_TUNNEL_VOICE.md)
+
 
 ### [v0.3.3](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.3) · 2026-11-26
 

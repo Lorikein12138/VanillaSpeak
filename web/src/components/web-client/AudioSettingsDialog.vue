@@ -25,6 +25,13 @@
               :size="19" /></button></header
         ><div class="settings-content">
           <div class="settings-audio-card">
+          <section class="settings-section">
+            <div class="settings-form-row background-call-setting">
+              <span><strong>{{ t("backgroundCallTitle") }}</strong><small>{{ t("backgroundCallHint") }}</small></span>
+            </div>
+            <p v-if="backgroundCallActive" class="settings-hint background-call-note">{{ t("backgroundCallProcessingHint") }}</p>
+            <p v-if="backgroundCallInterrupted" class="settings-error background-call-note">{{ t("backgroundCallInterrupted") }}</p>
+          </section>
           <section class="settings-section"
             ><h3
               ><Icon
@@ -78,12 +85,14 @@
               ></div
             ><label class="settings-form-row">
               <span><strong>{{ t("noiseSuppression") }}</strong><small>{{ t("noiseSuppressionHint") }}</small></span>
-              <select class="noise-suppression-level" :value="noiseSuppressionLevel" :aria-label="t('noiseSuppression')" @change="onNoiseSuppressionChange">
+              <select class="noise-suppression-level" :value="backgroundCallActive && noiseSuppressionMode !== 'off' ? 'browser' : noiseSuppressionMode" :aria-label="t('noiseSuppression')" @change="onNoiseSuppressionChange">
                 <option value="off">{{ t("noiseSuppressionOff") }}</option>
-                <option value="standard">{{ t("noiseSuppressionStandard") }}</option>
-                <option value="strong">{{ t("noiseSuppressionStrong") }}</option>
+                <option value="browser">{{ t("noiseSuppressionStandard") }}</option>
+                <option value="rnnoise" :disabled="backgroundCallActive">{{ t("noiseSuppressionLight") }}</option>
+                <option value="gtcrn" :disabled="backgroundCallActive">{{ t("noiseSuppressionStrong") }}</option>
               </select>
             </label
+              ><p class="settings-hint noise-suppression-status" :class="{ 'settings-error': Boolean(processingFallback) || Boolean(processingWarning) }">{{ processingStatus }}</p
               ><div class="settings-form-row settings-range-form-row"
                 ><label class="settings-label">{{ t("inputVolume") }}</label
                 ><div class="settings-form-control"
@@ -97,6 +106,7 @@
                     :value="inputVolume * 100"
                     :style="rangeStyle(inputVolume, 1)"
                     :aria-label="t('inputVolume')"
+                    :disabled="backgroundCallActive"
                     @input="onInputVolume"
                   /></div
               ></div
@@ -113,12 +123,13 @@
                   :value="voxThreshold * 1000"
                   :style="rangeStyle(voxThreshold, 0.08)"
                   :aria-label="t('voxThreshold')"
+                  :disabled="backgroundCallActive"
                   @input="onVoxThreshold"
                 /></div
             ></div
             ><div class="audio-level-row"
               ><span>{{ t("micLevel") }}</span
-              ><strong>{{ Math.round(micLevel * 100) }}%</strong></div
+              ><strong>{{ backgroundCallActive ? t('backgroundCallNative') : `${Math.round(micLevel * 100)}%` }}</strong></div
             ><div class="audio-level-track"
               ><i :style="{ width: `${Math.round(micLevel * 100)}%` }"></i></div
             ><div class="mic-test"
@@ -141,13 +152,25 @@
                 ><span>{{ t("optimal") }}</span
                 ><span>{{ t("loud") }}</span></div
               ><p class="settings-hint">{{ t("localMicTestHint") }}</p
-              ><audio
-                v-if="testAudioUrl"
-                class="test-audio"
-                :src="testAudioUrl"
-                controls
-                :aria-label="t('microphoneTest')"
-              ></audio></div
+              ><div v-if="testAudioUrl || testAudioDryUrl" class="mic-test-compare">
+                <div class="mic-test-tabs" role="group" :aria-label="t('micTestCompareHint')">
+                  <button type="button" :class="{ active: testVariant === 'processed' }" :aria-pressed="testVariant === 'processed'" @click="testVariant = 'processed'">{{ t("micTestDenoised") }}</button>
+                  <button type="button" :class="{ active: testVariant === 'dry' }" :aria-pressed="testVariant === 'dry'" @click="testVariant = 'dry'">{{ t("micTestOriginal") }}</button>
+                </div>
+                <audio
+                  v-if="testAudioSrc"
+                  class="test-audio"
+                  :src="testAudioSrc"
+                  controls
+                  :aria-label="t('microphoneTest')"
+                ></audio>
+                <p
+                  v-else
+                  class="settings-hint mic-test-missing"
+                  role="status"
+                >{{ t(testAudioMissingKey) }}</p>
+                <p class="settings-hint">{{ t("micTestCompareHint") }}</p>
+              </div></div
           ></section>
           <div class="settings-separator"></div
           ><section class="settings-section"
@@ -214,7 +237,9 @@
             ><div class="audio-diagnostic"
               ><span>{{ t("audioStatus") }}</span
               ><strong>{{
-                audioContextState === "running"
+                backgroundCallActive && backgroundCallInterrupted
+                  ? t("audioSuspended")
+                  : backgroundCallActive || audioContextState === "running"
                   ? microphoneError
                     ? t("audioUnavailable")
                     : t("audioReady")
@@ -248,6 +273,7 @@
 
 <script setup lang="ts">
 import { computed, ref, type CSSProperties } from "vue";
+import { micTestPlaybackSource } from "../../voice/microphone-test.js";
 import Icon from "../Icon.vue";
 import AudioDeviceSelect from "./AudioDeviceSelect.vue";
 import { useDialogFocus } from "../../composables/useDialogFocus.js";
@@ -255,6 +281,8 @@ import type { useVoiceWebSocket } from "../../composables/useVoiceWebSocket.js";
 import type { useWebClientAudioControls } from "../../composables/useWebClientAudioControls.js";
 
 type AudioSettingsState = Pick<ReturnType<typeof useVoiceWebSocket>,
+  | "backgroundCallActive"
+  | "backgroundCallInterrupted"
   | "inputDevices"
   | "outputDevices"
   | "selectedInputDeviceId"
@@ -263,7 +291,8 @@ type AudioSettingsState = Pick<ReturnType<typeof useVoiceWebSocket>,
   | "audioPermission"
   | "audioContextState"
   | "microphoneMuted"
-  | "noiseSuppressionLevel"
+  | "noiseSuppressionMode"
+  | "microphoneProcessing"
   | "inputVolume"
   | "outputVolume"
   | "voxThreshold"
@@ -271,6 +300,7 @@ type AudioSettingsState = Pick<ReturnType<typeof useVoiceWebSocket>,
   | "micLevel"
   | "microphoneTestActive"
   | "testAudioUrl"
+  | "testAudioDryUrl"
 >;
 type AudioSettingsControls = Pick<ReturnType<typeof useWebClientAudioControls>,
   | "settingsError"
@@ -300,6 +330,8 @@ const { onDialogKeydown } = useDialogFocus(dialog, () => emit("close"));
 
 // The page owns the stable voice refs and audio controller; this dialog only presents them.
 const {
+  backgroundCallActive,
+  backgroundCallInterrupted,
   inputDevices,
   outputDevices,
   selectedInputDeviceId,
@@ -308,7 +340,8 @@ const {
   audioPermission,
   audioContextState,
   microphoneMuted,
-  noiseSuppressionLevel,
+  noiseSuppressionMode,
+  microphoneProcessing,
   inputVolume,
   outputVolume,
   voxThreshold,
@@ -316,6 +349,7 @@ const {
   micLevel,
   microphoneTestActive,
   testAudioUrl,
+  testAudioDryUrl,
 } = props.model;
 const {
   settingsError: audioSettingsError,
@@ -346,4 +380,41 @@ const outputDeviceOptions = computed(() => [
     label: device.label || props.t("speakerNumber", { index: index + 1 }),
   })),
 ]);
+
+const testVariant = ref<"processed" | "dry">("processed");
+const testPlayback = computed(() => micTestPlaybackSource(testVariant.value, {
+  processed: testAudioUrl.value,
+  dry: testAudioDryUrl.value,
+}));
+const testAudioSrc = computed(() => testPlayback.value.src);
+const testAudioMissingKey = computed(() => testPlayback.value.missingKey);
+const processingFallback = computed(() => microphoneProcessing.fallback);
+const processingWarning = computed(() => microphoneProcessing.warning);
+// Reflect the engine that really ran, not the stored preference.
+const processingStatus = computed(() => {
+  const fallback = microphoneProcessing.fallback;
+  if (fallback === "no-worklet") return props.t("noiseSuppressionFallbackNoWorklet");
+  if (fallback === "sample-rate") return props.t("noiseSuppressionFallbackSampleRate");
+  // A model that died after the browser suppressor was already disabled leaves
+  // no denoising at all: say so instead of promising a browser fallback.
+  if (fallback === "load-failed") {
+    return microphoneProcessing.engine === "off"
+      ? props.t("noiseSuppressionModelInactive")
+      : props.t("noiseSuppressionFallbackLoad");
+  }
+  if (microphoneProcessing.warning === "browser-ns-active") return props.t("noiseSuppressionBrowserStacking");
+  if (microphoneProcessing.engine === "gtcrn") return `${props.t("noiseSuppressionActive")}：${props.t("noiseSuppressionEngineGtcrn")}`;
+  if (microphoneProcessing.engine === "rnnoise") return `${props.t("noiseSuppressionActive")}：${props.t("noiseSuppressionEngineRnnoise")}`;
+  if (microphoneProcessing.engine === "browser") return `${props.t("noiseSuppressionActive")}：${props.t("noiseSuppressionEngineBrowser")}`;
+  if (microphoneProcessing.requestedEngine !== "off") return props.t("noiseSuppressionPreparing");
+  return props.t("noiseSuppressionEngineOff");
+});
 </script>
+
+<style scoped>
+.background-call-setting { display: flex; align-items: flex-start; gap: 16px; }
+.background-call-setting span { flex: 1; min-width: 0; }
+.background-call-setting strong, .background-call-setting small { display: block; }
+.background-call-setting small { margin-top: 6px; font-size: 12px; line-height: 1.65; color: var(--text-muted); }
+.background-call-note { font-size: 12px; line-height: 1.65; }
+</style>

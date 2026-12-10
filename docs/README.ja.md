@@ -14,7 +14,7 @@
 
 WebSpeak はセルフホスト型の TeamSpeak 3 / TeamSpeak 6 ブラウザークライアント兼音声ゲートウェイです。ユーザーはブラウザーで音声、チャット、画面共有に参加でき、運営者は管理コンソールで接続先、アクセス方針、データを管理できます。
 
-VanillaSpeak は [上流の WebSpeak v0.3.3](#latest-release-notes) をベースに、復元コントロールのスロット、重なり回避、保護されたスタイルを取り込んでいます。
+VanillaSpeak は [上流の WebSpeak v0.3.4](#latest-release-notes) をベースに、自動で切り替わるバックグラウンド音声、GTCRN、オプションの TURN、復元ツールバーとアプリのショートカットを取り込んでいます。
 
 
 
@@ -112,7 +112,7 @@ docker compose up -d --build
 
 ### 上流リリースの参考情報
 
-[WebSpeak v0.3.3 のリリース](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.3) では、上流プロジェクトのサーバーパッケージと Android テスト用 APK を確認できます。VanillaSpeak はこのページの Compose またはソースからの手順でデプロイ・更新します。管理コンソールには稼働中のバージョンとデプロイ方式が表示されます。[Android のビルド手順](../mobile/README.md)も参照してください。
+[WebSpeak v0.3.4 のリリース](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4) では、上流プロジェクトのサーバーパッケージと Android テスト用 APK を確認できます。VanillaSpeak はこのページの Compose またはソースからの手順でデプロイ・更新します。管理コンソールには稼働中のバージョンとデプロイ方式が表示されます。[Android のビルド手順](../mobile/README.md)も参照してください。
 
 ### ソースから
 
@@ -277,6 +277,15 @@ relay.example.com {
 以下の更新履歴は上流 WebSpeak のリリースを対象としています。
 
 <a id="latest-release-notes"></a>
+
+### [v0.3.4](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4) · 2026-12-09
+
+[ソースコミット · d3f06fea368853192dea2586c251d31d223ab757](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/d3f06fea368853192dea2586c251d31d223ab757)
+
+- 対応する WebRTC セッションはバックグラウンドで処理前のマイクトラックに切り替わります。 [バックグラウンド通話](./EXPERIMENTAL_BACKGROUND_CALLS.md)
+- ノイズ抑制はオフ、ブラウザー、RNNoise、GTCRN の 4 種類です。設定の保存がない場合は GTCRN が既定です。 [マイクのノイズ抑制](./MICROPHONE_DENOISE.md)
+- 管理者は新規セッションの音声プロファイルとオプションの TURN を設定できます。 [音声と TURN の設定](./CLOUDFLARE_TUNNEL_VOICE.md)
+
 
 ### [v0.3.3](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.3) · 2026-11-26
 

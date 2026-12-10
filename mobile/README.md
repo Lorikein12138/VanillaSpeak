@@ -25,7 +25,7 @@ Set-Location web\android
 .\gradlew.bat assembleDebug
 ```
 
-Gradle writes one APK per supported CPU architecture under `web/android/app/build/outputs/apk/debug/`: `arm64-v8a`, `armeabi-v7a`, and `x86_64`. Use `arm64-v8a` for most modern Android phones and `x86_64` for the Android emulator. VanillaSpeak’s Android build defaults to versionName `0.3.3` and versionCode `303`. For comparison, the [upstream WebSpeak v0.3.3 release](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.3) lists WebSpeak's debug APKs.
+Gradle writes one APK per supported CPU architecture under `web/android/app/build/outputs/apk/debug/`: `arm64-v8a`, `armeabi-v7a`, and `x86_64`. Use `arm64-v8a` for most modern Android phones and `x86_64` for the Android emulator. VanillaSpeak’s Android build defaults to versionName `0.3.4` and versionCode `304`. For comparison, the [upstream WebSpeak v0.3.4 release](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4) lists WebSpeak's debug APKs.
 
 On Linux, enter `web/android` and run `sh ./gradlew assembleDebug`.
 
@@ -37,3 +37,5 @@ On Linux, enter `web/android` and run `sh ./gradlew assembleDebug`.
 - Mobile audio encoding uses the JavaScript/WASM Opus codec. The normal server build continues to use the native Opus codec.
 - The embedded runtime supplied by the current Capacitor Node.js plugin is Node.js 18.20.4. The gateway, identity parsing, and Opus encode/decode paths have been smoke-checked on that runtime. The upstream TeamSpeak SDK 1.0 declares Node.js 22.12 or newer, so real TeamSpeak connectivity and two-way audio remain unverified on Android; the APKs are for sideload testing.
 - Android WebView on the tested emulator does not expose `getDisplayMedia`; screen sharing needs a native MediaProjection integration. A persistent Android foreground service and real-device background audio behavior also remain to be implemented and verified.
+
+VanillaSpeak 0.3.4 shares the web client’s automatic background audio routing. This Android package has no native foreground audio service. Lock-screen and two-way TeamSpeak audio require separate device testing. See [background and lock-screen calls](../docs/EXPERIMENTAL_BACKGROUND_CALLS.md).

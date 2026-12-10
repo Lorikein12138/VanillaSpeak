@@ -308,6 +308,7 @@
             </button>
           </div>
         </div>
+        <div id="webspeak-plugin-rail" ref="pluginRailTarget" class="webspeak-plugin-rail-host" data-ws-part="voice.plugin-rail"></div>
         <button
           type="button"
           class="favorite-server-add"
@@ -550,6 +551,17 @@
             ><span>{{
               localizedAudioNotice(voiceState.audioNoticeCode, voiceState.audioNotice)
             }}</span></div
+          ><div
+            v-if="voiceState.audioNoticeCode === 'WEBRTC_FAILED'"
+            class="reconnect-actions"
+            ><button
+              type="button"
+              class="secondary-button"
+              data-action="reconnect-webrtc"
+              :disabled="voiceState.webrtcReconnecting"
+              @click="reconnectWebRtc"
+              >{{ voiceState.webrtcReconnecting ? t("reconnectingWebRtc") : t("reconnectWebRtc") }}</button
+            ></div
           ></div
         >
         <div
@@ -836,7 +848,7 @@
       <div class="ws-skin-mount-slot" data-ws-skin-mount="voice.workspace.overlay"></div>
     </div>
 
-    <PluginPanel :session-token="pluginSession" :gateway-url="pluginVoiceSocket?.url ?? ''" :connected="voiceState.connected" :language="language" :toolbar-target="skinPluginToolbar?.element ?? pluginToolbarTarget" :presentation="skinPluginToolbar?.presentation ?? (OFFICIAL_SKIN_IDS.has(activeSkinId) ? 'drawer-below' : 'dialog')" />
+    <PluginPanel :session-token="pluginSession" :gateway-url="pluginVoiceSocket?.url ?? ''" :connected="voiceState.connected" :language="language" :toolbar-target="skinPluginToolbar?.element ?? pluginToolbarTarget" :rail-target="resolvedPluginRailTarget" :presentation="skinPluginToolbar?.presentation ?? (OFFICIAL_SKIN_IDS.has(activeSkinId) ? 'drawer-below' : 'dialog')" />
     <HostChrome :language="language" :connected="voiceState.connected" :plugin-library-available="voiceState.connected && Boolean(pluginSession)"
       :preferences-available="showVoiceShell && Boolean(activeSkin)" @preferences="openRecoveryPreferences" />
     <IdentityImportDialog
@@ -932,6 +944,7 @@
 
 <script setup lang="ts">
 import { observeMobileViewport } from "../services/mobile-viewport.js";
+import { resolvePluginRailTarget } from "../services/plugin-rail-target.js";
 import { computed, h, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from "vue";
 import Icon from "../components/Icon.vue";
 import VoiceConnectionStatus from "../components/web-client/VoiceConnectionStatus.vue";
@@ -1010,8 +1023,11 @@ const {
   serverEvents,
   pokeNotifications,
   microphoneMuted,
+  backgroundCallAvailable,
+  backgroundCallActive,
+  backgroundCallInterrupted,
   noiseSuppressionEnabled,
-  noiseSuppressionLevel,
+  noiseSuppressionMode,
   inputVolume,
   outputVolume,
   outputMuted,
@@ -1024,17 +1040,19 @@ const {
   outputDeviceSupported,
   audioPermission,
   audioContextState,
+  microphoneProcessing,
   identityMaterial,
   micLevel,
   microphoneTestActive,
   testAudioUrl,
+  testAudioDryUrl,
   speakingIds,
   volumes,
   whisperTargetIds,
   whisperActive,
   setVolume,
   setInputVolume,
-  setNoiseSuppressionLevel,
+  setNoiseSuppressionMode,
   setOutputVolume,
   toggleOutputMute,
   setVoxThreshold,
@@ -1048,6 +1066,7 @@ const {
   playNotification,
   connect,
   reconnectNow,
+  reconnectWebRtc,
   disconnect,
   switchChannel,
   moveClient,
@@ -1138,12 +1157,23 @@ const skinPluginDocument = computed<SkinPluginDocument>(() => {
   return skin.pluginData ?? emptySkinPluginDocument;
 });
 const pluginToolbarTarget = ref<HTMLElement | null>(null);
+const pluginRailTarget = ref<HTMLElement | null>(null);
 const skinPluginToolbar = shallowRef<{ element: HTMLElement; presentation: NonNullable<SkinPluginWidgetOptions["pluginPresentation"]> } | null>(null);
+const skinPluginRail = shallowRef<{ element: HTMLElement } | null>(null);
+// Prefer a skin-provided rail mount. Fall back to the official left favorites
+// rail host only while that default shell node is still mounted; placing
+// voice.plugin-launcher must not clear the rail by itself.
+const resolvedPluginRailTarget = computed(() => resolvePluginRailTarget(
+  skinPluginRail.value?.element,
+  pluginRailTarget.value,
+));
 const skinPluginSurfaceActive = ref(false);
 const skinRuntimePluginSurfaceActive = ref(false);
 watch(activeSkin, () => {
   skinPluginSurfaceActive.value = false;
   skinRuntimePluginSurfaceActive.value = false;
+  skinPluginToolbar.value = null;
+  skinPluginRail.value = null;
 }, { flush: "sync" });
 const skinMessageOverrides = computed(() => resolveSkinMessages(activeSkin.value?.contentData, language.value));
 const { t: translate, localizedMessage, localizedAudioNotice, visibleErrorCode } = useWebClientI18n(language);
@@ -1267,7 +1297,7 @@ const skinHomeFeatures = computed(() => {
 const audioControls = useWebClientAudioControls({
   settingsOpen,
   microphoneMuted,
-  noiseSuppressionLevel,
+  noiseSuppressionMode,
   inputVolume,
   voxThreshold,
   notificationVolume,
@@ -1278,7 +1308,7 @@ const audioControls = useWebClientAudioControls({
   whisperTargetIds,
   prepareInputDevices,
   setInputVolume,
-  setNoiseSuppressionLevel,
+  setNoiseSuppressionMode,
   setOutputVolume,
   setVoxThreshold,
   setNotificationVolume,
@@ -1302,8 +1332,10 @@ function reconnectMobile(): void {
   reconnectNow();
 }
 const { toggleMicrophone, stopWhisperTalk } = audioControls;
-const audioDockState = { microphoneMuted, inputVolume, outputVolume, outputMuted, noiseSuppressionLevel, accompanimentActive };
+const audioDockState = { microphoneMuted, inputVolume, outputVolume, outputMuted, noiseSuppressionMode, accompanimentActive, backgroundCallActive };
 const audioSettingsState = {
+  backgroundCallActive,
+  backgroundCallInterrupted,
   inputDevices,
   outputDevices,
   selectedInputDeviceId,
@@ -1311,8 +1343,9 @@ const audioSettingsState = {
   outputDeviceSupported,
   audioPermission,
   audioContextState,
+  microphoneProcessing,
   microphoneMuted,
-  noiseSuppressionLevel,
+  noiseSuppressionMode,
   inputVolume,
   outputVolume,
   voxThreshold,
@@ -1320,6 +1353,7 @@ const audioSettingsState = {
   micLevel,
   microphoneTestActive,
   testAudioUrl,
+  testAudioDryUrl,
 };
 
 
@@ -1932,6 +1966,24 @@ const skinPluginWidgets = {
     },
     class: "webspeak-plugin-toolbar-skin-slot",
   }),
+  "voice.plugin-rail": () => h("div", {
+    ref: (element) => {
+      if (element instanceof HTMLElement) {
+        if (skinPluginRail.value?.element !== element) {
+          skinPluginRail.value = { element };
+        }
+      } else if (skinPluginRail.value && !skinPluginRail.value.element.isConnected) {
+        skinPluginRail.value = null;
+      } else if (skinPluginRail.value) {
+        const previous = skinPluginRail.value.element;
+        void nextTick(() => {
+          if (skinPluginRail.value?.element === previous && !previous.isConnected) skinPluginRail.value = null;
+        });
+      }
+    },
+    class: "webspeak-plugin-rail-skin-slot",
+    "data-ws-part": "voice.plugin-rail",
+  }),
   "voice.channel-panel": () => h(ChannelMemberPanel, {
     query: memberQuery.value,
     "onUpdate:query": (value: string) => { memberQuery.value = value; },
@@ -2154,7 +2206,7 @@ watch(shouldKeepScreenAwake, (keepAwake) => {
   if (keepAwake) screenWakeLockController.enable();
   else screenWakeLockController.disable();
 });
-watch([() => voiceState.connected, isMobileViewport], () => mobileAwayController?.sync());
+watch([() => voiceState.connected, isMobileViewport, backgroundCallAvailable], () => mobileAwayController?.sync());
 watch(screenWakeLockState, (state, previous) => {
   if (!state.unavailable || previous.unavailable || !shouldKeepScreenAwake.value) return;
   showToast(t(state.supported ? "screenWakeLockUnavailable" : "screenWakeLockUnsupported"));
@@ -2169,6 +2221,7 @@ onMounted(() => {
     isMobileClient: () => isMobileViewport.value,
     isConnected: () => voiceState.connected,
     isAway: () => away.value,
+    keepOnline: () => backgroundCallAvailable.value,
     setAway: setAutomaticAway,
   });
   mobileAwayController.sync();

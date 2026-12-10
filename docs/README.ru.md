@@ -14,7 +14,7 @@
 
 WebSpeak — самостоятельно размещаемый браузерный клиент и голосовой шлюз для TeamSpeak 3 и TeamSpeak 6. Пользователи подключаются к голосу, чату и демонстрации экрана через браузер, а оператор управляет серверами, доступом и данными в веб-консоли.
 
-VanillaSpeak основан на [WebSpeak v0.3.3](#latest-release-notes) и поддерживает слоты восстановления, обход перекрытий и защищённые параметры оформления.
+VanillaSpeak основан на [WebSpeak v0.3.4](#latest-release-notes). В обновление вошли автоматическое переключение фонового звука, GTCRN, необязательный TURN, кнопки восстановления и ярлыки приложений на панели.
 
 
 
@@ -112,7 +112,7 @@ docker compose up -d --build
 
 ### Выпуск исходного проекта
 
-В [выпуске WebSpeak v0.3.3](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.3) перечислены серверные пакеты и тестовые APK исходного проекта. Развёртывайте и обновляйте VanillaSpeak с помощью Compose или из исходников по инструкции на этой странице. Панель администратора показывает текущую версию и способ развёртывания. См. [инструкцию по сборке Android](../mobile/README.md).
+В [выпуске WebSpeak v0.3.4](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4) перечислены серверные пакеты и тестовые APK исходного проекта. Развёртывайте и обновляйте VanillaSpeak с помощью Compose или из исходников по инструкции на этой странице. Панель администратора показывает текущую версию и способ развёртывания. См. [инструкцию по сборке Android](../mobile/README.md).
 
 ### Из исходников
 
@@ -277,6 +277,15 @@ relay.example.com {
 Ниже приведены примечания к исходным выпускам WebSpeak.
 
 <a id="latest-release-notes"></a>
+
+### [v0.3.4](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4) · 2026-12-09
+
+[Исходный коммит · d3f06fea368853192dea2586c251d31d223ab757](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/d3f06fea368853192dea2586c251d31d223ab757)
+
+- В фоне поддерживаемые сеансы WebRTC используют исходную дорожку микрофона. [Фоновая связь](./EXPERIMENTAL_BACKGROUND_CALLS.md)
+- Доступны четыре режима шумоподавления: выключено, браузер, RNNoise и GTCRN. При отсутствии сохранённой настройки применяется GTCRN. [Шумоподавление](./MICROPHONE_DENOISE.md)
+- Администраторы могут настроить профили звука и необязательный TURN для новых подключений. [Настройки звука и TURN](./CLOUDFLARE_TUNNEL_VOICE.md)
+
 
 ### [v0.3.3](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.3) · 2026-11-26
 
