@@ -33,9 +33,11 @@ jobs:
           export SMOKE_ORIGIN="http://$(docker port vanillaspeak-ci 3040/tcp)"
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
           import { setTimeout as delay } from 'node:timers/promises';
 
           const origin = new URL(process.env.SMOKE_ORIGIN);
+          const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
           const request = (path) => fetch(new URL(path, origin), {
             redirect: 'error',
             signal: AbortSignal.timeout(2000),
@@ -45,7 +47,9 @@ jobs:
             try {
               const response = await request('/health');
               assert.equal(response.status, 200, 'health endpoint status');
-              assert.equal((await response.json()).status, 'ok', 'health response');
+              const health = await response.json();
+              assert.equal(health.status, 'ok', 'health response');
+              assert.equal(health.version, version, 'health response version');
               break;
             } catch (error) {
               if (attempt === 20) throw error;

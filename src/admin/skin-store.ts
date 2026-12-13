@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { SkinRegistry, SkinRegistryError, validateSkinArchive, isBuiltinSkinId } from "./skin-registry.js";
 import {
-  SKIN_STORE_INDEX_URL, SKIN_STORE_REPOSITORY, compareSkinVersions, isSkinStoreVersion,
+  SKIN_STORE_INDEX_URL, SKIN_STORE_REPOSITORY, compareSkinVersions, isAppVersionCompatible, isSkinStoreVersion,
   type SkinStoreCatalog, type SkinStoreEntry, type SkinStoreMetadata, type SkinStoreInstallInput,
 } from "../shared/skin-store.js";
 
@@ -98,7 +98,7 @@ export class SkinStore {
   private async entry(source: { id: string; repository: string }): Promise<SkinStoreEntry> {
     const metadata = parseMetadata(await this.json(`${source.repository.replace("https://github.com/", "https://raw.githubusercontent.com/")}/HEAD/skin.json`, MAX_METADATA_BYTES), source.id);
     return { ...source, metadata, revision: createHash("sha256").update(JSON.stringify({ ...source, metadata })).digest("hex"),
-      compatible: isSkinStoreVersion(this.appVersion) && compareSkinVersions(this.appVersion, metadata.minAppVersion) >= 0, error: null };
+      compatible: isAppVersionCompatible(this.appVersion, metadata.minAppVersion), error: null };
   }
   async list(refresh = false): Promise<SkinStoreCatalog> {
     if (this.loading) return this.loading;
