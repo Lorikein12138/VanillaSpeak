@@ -125,22 +125,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          push_tag() {
-            for image in "$HUB_IMAGE" "$GHCR_IMAGE"; do
-              docker tag "vanillaspeak-release:$RELEASE_TAG" "$image:$1"
-              docker push "$image:$1"
-            done
-          }
           get_digest() {
             docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest
           }
-          push_tag "$RELEASE_TAG"
+          copy_manifest() {
+            docker buildx imagetools create --prefer-index=false --tag "$2" "$1"
+          }
+          docker tag "vanillaspeak-release:$RELEASE_TAG" "$HUB_IMAGE:$RELEASE_TAG"
+          docker push "$HUB_IMAGE:$RELEASE_TAG"
           hub_digest=$(get_digest "$HUB_IMAGE:$RELEASE_TAG")
-          ghcr_digest=$(get_digest "$GHCR_IMAGE:$RELEASE_TAG")
-          test "$hub_digest" = "$ghcr_digest"
+          copy_manifest "$HUB_IMAGE@$hub_digest" "$GHCR_IMAGE:$RELEASE_TAG"
+          test "$(get_digest "$GHCR_IMAGE:$RELEASE_TAG")" = "$hub_digest"
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           if [[ "$latest" == "$RELEASE_TAG" ]]; then
-            push_tag latest
+            copy_manifest "$HUB_IMAGE@$hub_digest" "$HUB_IMAGE:latest"
+            copy_manifest "$GHCR_IMAGE@$hub_digest" "$GHCR_IMAGE:latest"
             test "$(get_digest "$HUB_IMAGE:latest")" = "$hub_digest"
             test "$(get_digest "$GHCR_IMAGE:latest")" = "$hub_digest"
           fi
