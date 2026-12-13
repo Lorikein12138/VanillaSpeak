@@ -1,4 +1,5 @@
 import { RETIRED_KAAK_ID } from "../../../src/shared/skin-catalog.js";
+import { isAppVersionCompatible } from "../../../src/shared/skin-store.js";
 import { getInstalledSkin, saveInstalledSkin } from "./local-persistence.js";
 import { APP_VERSION } from "./app-version.js";
 import type { InstalledSkin } from "./skin-pack.js";
@@ -90,7 +91,7 @@ async function prepareAndActivate(id: string, expectedVersion: string | undefine
     }
   }
 
-  if (!isVersionCompatible(appVersion, skin.minAppVersion)) return fallBackToBuiltin();
+  if (!isAppVersionCompatible(appVersion, skin.minAppVersion)) return fallBackToBuiltin();
 
   let candidateUrls: string[] = [];
   try {
@@ -165,18 +166,6 @@ function removeCustomSkinStyle(): void {
   document.documentElement.removeAttribute(HOST_SKIN_ATTRIBUTE);
   activeAssetUrls.forEach((url) => URL.revokeObjectURL(url));
   activeAssetUrls = [];
-}
-
-function isVersionCompatible(current: string, minimum: string): boolean {
-  const parse = (value: string) => /^(\d+)\.(\d+)\.(\d+)/.exec(value)?.slice(1).map(Number);
-  const currentParts = parse(current);
-  const minimumParts = parse(minimum);
-  if (!currentParts || !minimumParts) return false;
-  for (let index = 0; index < 3; index += 1) {
-    if (currentParts[index] > minimumParts[index]) return true;
-    if (currentParts[index] < minimumParts[index]) return false;
-  }
-  return true;
 }
 
 function markCoreControls(): void {

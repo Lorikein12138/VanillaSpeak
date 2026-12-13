@@ -42,6 +42,17 @@ export function isSkinStoreVersion(value: unknown): value is string {
   return typeof value === "string" && value.length <= 32 && semver.test(value);
 }
 
+/** A VanillaSpeak revision includes its upstream baseline and orders by revision number. */
+export function isAppVersionCompatible(current: string, minimum: string): boolean {
+  if (!isSkinStoreVersion(current) || !isSkinStoreVersion(minimum)) return false;
+  const revision = /^(\d+\.\d+\.\d+)-r([1-9]\d*)(?:\+[0-9A-Za-z.-]+)?$/;
+  const currentRevision = revision.exec(current);
+  const minimumRevision = revision.exec(minimum);
+  const baselineOrder = compareSkinVersions(currentRevision?.[1] ?? current, minimumRevision?.[1] ?? minimum);
+  if (baselineOrder !== 0) return baselineOrder > 0;
+  return BigInt(currentRevision?.[2] ?? "0") >= BigInt(minimumRevision?.[2] ?? "0");
+}
+
 /** SemVer precedence, including prereleases; build metadata does not affect ordering. */
 export function compareSkinVersions(left: string, right: string): number {
   const a = semver.exec(left), b = semver.exec(right);

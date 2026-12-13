@@ -110,6 +110,24 @@ test("store rejects unsafe repositories, malformed/duplicate indexes and isolate
   assert.equal(result.entries[0].error, "SKIN_STORE_UNAVAILABLE");
 });
 
+test("VanillaSpeak revisions satisfy their upstream skin minimums and sort numerically", async () => {
+  const f = fixture();
+  for (const [current, minimum, compatible] of [
+    ["0.3.4-r1", "0.3.4", true],
+    ["0.3.4-r10", "0.3.4-r2", true],
+    ["0.3.4-r2", "0.3.4-r10", false],
+    ["0.3.4-r10", "0.3.5", false],
+    ["0.3.4", "0.3.4-r1", false],
+    ["0.3.4-r1+build", "0.3.4-r1", true],
+    ["0.3.4+build-r1", "0.3.4-r1", false],
+    ["0.3.4-beta.1", "0.3.4", false],
+  ] as const) {
+    f.overrides.set(`${raw}/HEAD/skin.json`, () => Response.json({ ...f.metadata(), minAppVersion: minimum }));
+    const result = await new SkinStore(current, f.fetcher).list();
+    assert.equal(result.entries[0].compatible, compatible, `${current} with minimum ${minimum}`);
+  }
+});
+
 test("store skips index entries for skins bundled with the client and keeps the other skins", async () => {
   const f = fixture();
   f.index.skins.unshift({ id: "builtin.light", repository });

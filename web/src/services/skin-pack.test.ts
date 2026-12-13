@@ -5,7 +5,7 @@ import { strToU8, zipSync } from "fflate";
 import { importSkinPack, resolveSkinCssAssets, SkinPackError } from "./skin-pack.js";
 import { scopeBuiltinThemeForCustomSkin } from "./skin-cascade.js";
 import { APP_VERSION } from "./app-version.js";
-import { compareSkinVersions } from "../../../src/shared/skin-store.js";
+import { isAppVersionCompatible } from "../../../src/shared/skin-store.js";
 import type { SkinPluginDocument, SkinPluginNode } from "../../../src/shared/skin-plugin.js";
 import { createSkinExtensionWasmPrefixByteImmediateProbe } from "../../test/skin-extension-wasm-fixture.js";
 
@@ -395,7 +395,7 @@ test("the distributable host chrome toolbar declares its first compatible runtim
   assert.equal(skin.id, "community.host-chrome-toolbar");
   assert.equal(skin.minAppVersion, "0.3.4", "released WebSpeak 0.3.3 rejects the new toolbar slot fields");
   assert.equal(skin.version, "1.1.2");
-  assert.ok(compareSkinVersions(APP_VERSION, skin.minAppVersion) >= 0, "the running build must satisfy the example's declared minimum");
+  assert.ok(isAppVersionCompatible(APP_VERSION, skin.minAppVersion), "the running build must satisfy the example's declared minimum");
   assert.equal(skin.schemaVersion, 3);
   assert.equal(skin.packageType, "open-skin");
   assert.deepEqual(skin.chromeData?.slots?.["host.recovery"], {
