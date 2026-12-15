@@ -138,6 +138,7 @@ export function usePublicSkin(options: PublicSkinOptions = {}) {
         if (!canUseSkin(id)) return;
         pendingSkinId = id;
         if (id === BUILTIN_CLASSIC_SKIN_ID) {
+          if (!OFFICIAL_SKIN_IDS.has(activeSkinId.value)) showBuiltIn(hostTheme.value, false);
           storeChoice();
           storeSkinId(id);
         }
