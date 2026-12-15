@@ -215,6 +215,7 @@ import {
   type FloatingPosition,
 } from "../services/host-floating-placement.js";
 import { shouldShowRecovery, type HostPartRect } from "../services/host-chrome-visibility.js";
+import { BUILTIN_CLASSIC_SKIN_ID } from "../../../src/shared/skin-catalog.js";
 import { appearanceCopy } from "../i18n/appearance.js";
 import { setInstanceAuthorization, thirdPartyAllowed } from "../services/instance-authorization.js";
 import {
@@ -226,7 +227,7 @@ import {
   resolveHostRecoveryPresentation,
 } from "../services/host-recovery-presentation.js";
 
-const props = withDefaults(defineProps<{ language: SiteLanguage; connected?: boolean; pluginLibraryAvailable?: boolean; preferencesAvailable?: boolean }>(), { connected: false });
+const props = withDefaults(defineProps<{ language: SiteLanguage; connected?: boolean; pluginLibraryAvailable?: boolean; preferencesAvailable?: boolean; skinLauncherMounted?: boolean; skinSurfaceActive?: boolean }>(), { connected: false });
 const emit = defineEmits<{ preferences: [restoreFocus: () => boolean] }>();
 const copy = computed(() => hostChromeCopy[props.language] ?? hostChromeCopy.en);
 
@@ -377,10 +378,11 @@ const layer: HostOwnedLayer | null = createHostOwnedLayer("recovery", RECOVERY_L
 // third-party skin is active the entry is persistent and this sample only
 // matters for the official-skin fallback.
 const launcherReachable = ref(true);
+const skinSwitcherReachable = ref(true);
 const showRecovery = computed(() => shouldShowRecovery({
   connected: props.connected && Boolean(props.pluginLibraryAvailable),
   thirdPartyAllowed: thirdPartyAllowed.value,
-  thirdPartySkinActive: isThirdPartySkinActive(),
+  skinNeedsRecovery: isThirdPartySkinActive() || props.skinSurfaceActive || (hostChromeActiveSkinId.value === BUILTIN_CLASSIC_SKIN_ID && !skinSwitcherReachable.value) || Boolean(slotConfig.value || builtInSlotConfig.value || librarySlotConfig.value),
   launcherHiddenByConfig: isHostPartHidden("host.plugins.launcher"),
   launcherReachable: launcherReachable.value,
 }));
@@ -450,6 +452,7 @@ const presentation = computed(() => resolveHostRecoveryPresentation({
   visible: recoveryVisible.value,
   shortcutOpen: shortcutOpen.value,
   libraryAvailable: Boolean(props.pluginLibraryAvailable),
+  skinLauncherReachable: Boolean(props.skinLauncherMounted) && !isHostPartHidden("host.plugins.launcher") && launcherReachable.value,
   builtIn: builtInActionState.value,
   library: libraryActionState.value,
 }));
@@ -783,6 +786,7 @@ function onKeydown(event: KeyboardEvent) {
 let reachabilityTimer: ReturnType<typeof setInterval> | undefined;
 function refreshLauncherReachability() {
   launcherReachable.value = isHostPartVisuallyReachable("host.plugins.launcher");
+  skinSwitcherReachable.value = isHostPartVisuallyReachable("skin.trigger");
 }
 
 watch(

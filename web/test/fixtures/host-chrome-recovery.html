@@ -64,7 +64,7 @@ createApp({
   setup: () => () => [
     h(HostChrome, {
       language: "de",
-      connected: true,
+      connected: true, skinSurfaceActive: true,
       pluginLibraryAvailable: true,
       preferencesAvailable: true,
       onPreferences: (restore) => preferences.value.open(() => {

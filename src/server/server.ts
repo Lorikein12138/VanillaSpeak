@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { VoiceBridge, createTrustedProxies, resolveClientIp, type VoiceBridgeOptions } from "./voice-bridge.js";
 import type { Logger } from "../logger.js";
-import { formatTeamSpeakTarget, type TeamSpeakTarget } from "../domain/teamspeak-target.js";
+import type { TeamSpeakTarget } from "../domain/teamspeak-target.js";
 import { formatTeamSpeakConnectionTarget, parseTeamSpeakConnectionTarget } from "../domain/teamspeak-connection-target.js";
 import { resolveTeamSpeakTarget, TeamSpeakAliasLookupError } from "./teamspeak-alias.js";
 import { createAdminRouter } from "../admin/admin-router.js";
@@ -17,6 +17,12 @@ import { JoinRateLimiter } from "./join-rate-limit.js";
 import type { ConfiguredAccelerationRelay } from "./acceleration-relay.js";
 import { parseDelegatedVoiceSession, createVoiceGatewayAuthHeaders, type DelegatedVoiceSession } from "./voice-gateway-auth.js";
 import type { SkinRegistry } from "../admin/skin-registry.js";
+import { channelSoundTones } from "./channel-sound-tones.js";
+import type { ChannelSoundStore } from "../admin/channel-sound-store.js";
+import {
+  CHANNEL_SOUND_SLOTS, channelSoundDefaultUrl, channelSoundSummary, isChannelSoundLanguage, isChannelSoundSlot,
+  type ChannelSoundLanguage,
+} from "../shared/channel-sounds.js";
 import { resolveVisitorTotal } from "./visitor-count.js";
 import type { PluginRegistry } from "../plugins/registry.js";
 import { PluginRuntime } from "../plugins/runtime.js";
@@ -32,6 +38,7 @@ export interface WebServerOptions {
   voiceBridgeOptions: VoiceBridgeOptions;
   adminService: AdminService;
   skinRegistry?: SkinRegistry;
+  channelSoundStore?: ChannelSoundStore;
   pluginRegistry?: PluginRegistry;
   pluginRuntime?: { port?: number; host?: string; publicOrigin?: string; maxWorkers?: number };
   logger: Logger;
@@ -165,6 +172,62 @@ export function createWebServer(options: WebServerOptions): WebServer {
     response.send(preview.bytes);
   });
 
+  // Publish the active tone pattern and use uploaded audio for customized slots.
+  app.get("/api/channel-sounds", async (_request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    let defaultLanguage: ChannelSoundLanguage = "zh";
+    let sounds: Record<string, { url: string }> = {};
+    try {
+      const stored = await options.channelSoundStore?.list() ?? [];
+      if (options.channelSoundStore) defaultLanguage = await options.channelSoundStore.defaultLanguage();
+      const bySlot = new Map(stored.map(sound => [sound.slot, sound]));
+      sounds = Object.fromEntries(CHANNEL_SOUND_SLOTS.map(slot => {
+        const sound = bySlot.get(slot) ?? { slot, custom: false as const };
+        return [slot, { url: channelSoundSummary(sound, defaultLanguage).url }];
+      }));
+    } catch (error: unknown) {
+      logger.warn({ err: error instanceof Error ? error.message : String(error) }, "Channel sound manifest could not be read");
+      defaultLanguage = "zh";
+      sounds = Object.fromEntries(CHANNEL_SOUND_SLOTS.map(slot => [slot, { url: channelSoundDefaultUrl("zh", slot) }]));
+    }
+    response.json({ defaultLanguage, sounds });
+  });
+
+  app.get("/api/channel-sounds/default/v1/:pattern/:file", (request, response) => {
+    const { pattern, file } = request.params;
+    const slot = file.endsWith(".wav") ? file.slice(0, -4) : "";
+    if (!isChannelSoundLanguage(pattern) || !isChannelSoundSlot(slot)) {
+      response.status(404).json({ ok: false, code: "SOUND_SLOT_INVALID" });
+      return;
+    }
+    response.setHeader("Content-Type", "audio/wav");
+    response.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    sendAudioBytes(request, response, channelSoundTones[pattern][slot]);
+  });
+
+  app.get("/api/channel-sounds/:slot", async (request, response) => {
+    const slot = request.params.slot;
+    if (!isChannelSoundSlot(slot)) {
+      response.status(404).json({ ok: false, code: "SOUND_SLOT_INVALID" });
+      return;
+    }
+    try {
+      const sound = await options.channelSoundStore?.read(slot);
+      if (!sound) {
+        response.status(404).json({ ok: false, code: "SOUND_NOT_FOUND" });
+        return;
+      }
+      response.setHeader("Content-Type", sound.mime);
+      response.setHeader("Cache-Control", request.query.v === sound.version
+        ? "public, max-age=31536000, immutable"
+        : "no-cache");
+      sendAudioBytes(request, response, sound.bytes);
+    } catch (error: unknown) {
+      logger.warn({ err: error instanceof Error ? error.message : String(error), slot }, "Channel sound could not be read");
+      response.status(503).json({ ok: false, code: "SOUND_STORAGE_UNAVAILABLE" });
+    }
+  });
+
   app.post("/api/join-ticket", async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     if (!request.is("application/json") || !isSameOrigin(request)) {
@@ -211,7 +274,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
       response.status(400).json({ ok: false, code: "INVITE_INVALID" });
       return;
     }
-    let targetText = workspaceInvite ? formatTeamSpeakTarget(workspaceInvite.target) : managedInvite?.target ?? policy.defaultTarget;
+    let targetText = workspaceInvite ? formatTeamSpeakConnectionTarget({ kind: "address", target: workspaceInvite.target }) : managedInvite?.target ?? policy.defaultTarget;
     let target: TeamSpeakTarget;
     let invitationTarget: TeamSpeakTarget;
     let serverPassword = workspaceInvite?.serverPassword ?? policy.serverPassword;
@@ -299,6 +362,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     getSessionSummaries: () => voiceBridge.getSessionSummaries(),
     terminateSession: (id) => voiceBridge.terminateSession(id),
     skinRegistry: options.skinRegistry,
+    channelSoundStore: options.channelSoundStore,
     pluginRegistry: options.pluginRegistry,
     pluginRuntime,
     version: options.version,
@@ -410,4 +474,44 @@ function isSameOrigin(request: express.Request): boolean {
   } catch {
     return false;
   }
+}
+
+/** Small audio files are served whole unless the player asks for one byte range. */
+function sendAudioBytes(request: express.Request, response: express.Response, bytes: Buffer): void {
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.setHeader("Accept-Ranges", "bytes");
+  const range = request.header("range")?.trim();
+  if (!range) {
+    response.setHeader("Content-Length", String(bytes.length));
+    response.send(bytes);
+    return;
+  }
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  if (!match || (!match[1] && !match[2])) {
+    response.status(416).setHeader("Content-Range", `bytes */${bytes.length}`).end();
+    return;
+  }
+  let start: number;
+  let end: number;
+  if (!match[1]) {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) {
+      response.status(416).setHeader("Content-Range", `bytes */${bytes.length}`).end();
+      return;
+    }
+    start = Math.max(0, bytes.length - suffix);
+    end = bytes.length - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Number(match[2]) : bytes.length - 1;
+  }
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= bytes.length || end < start) {
+    response.status(416).setHeader("Content-Range", `bytes */${bytes.length}`).end();
+    return;
+  }
+  end = Math.min(end, bytes.length - 1);
+  response.status(206);
+  response.setHeader("Content-Range", `bytes ${start}-${end}/${bytes.length}`);
+  response.setHeader("Content-Length", String(end - start + 1));
+  response.end(bytes.subarray(start, end + 1));
 }

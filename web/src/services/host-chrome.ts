@@ -52,13 +52,9 @@ export function isHostPartHidden(part: string): boolean {
   return hiddenParts.value.has(part);
 }
 
-/**
- * Slot declarations are honoured only for an active third-party skin. Bundled
- * skins, and any skin without a matching `chrome.json#slots` entry, keep the
- * default floating placement.
- */
+/** Read the slot declared by the active skin for a supported host control. */
 export function activeHostSlot(part: string): SkinChromeSlot | undefined {
-  if (!HOST_SLOTTABLE_PART_IDS.has(part) || !isThirdPartySkinActive()) return undefined;
+  if (!HOST_SLOTTABLE_PART_IDS.has(part)) return undefined;
   return skinChrome.value?.slots?.[part];
 }
 
@@ -69,11 +65,12 @@ export function activeHostSlot(part: string): SkinChromeSlot | undefined {
  */
 export function isHostPartVisuallyReachable(part: string): boolean {
   if (typeof document === "undefined" || typeof window === "undefined") return true;
-  const element = document.querySelector(`[data-ws-part="${part}"]`);
-  return element ? isHostElementVisuallyReachable(element) : false;
+  const elements = document.querySelectorAll(`[data-ws-part="${part}"]`);
+  return Array.from(elements).some(isHostElementVisuallyReachable);
 }
 
 function isHostElementVisuallyReachable(element: Element): boolean {
+  if (typeof element.checkVisibility === "function" && !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
   const style = window.getComputedStyle(element);
   const rect = element.getBoundingClientRect();
   return isHostPartReachable({
