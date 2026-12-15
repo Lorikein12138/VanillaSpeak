@@ -51,11 +51,10 @@ test("a host part moved entirely outside the viewport is unreachable", () => {
 });
 
 test("bundled and third-party skins are classified for the recovery affordance", () => {
-  // VanillaSpeak bundles Day, Night and Classic.
-  for (const id of [undefined, "builtin.light", "builtin.dark", "community.ts3-classic-console"]) {
+  for (const id of [undefined, "builtin.light", "builtin.dark"]) {
     assert.equal(isBundledSkin(id), true, String(id));
   }
-  for (const id of ["community.hostile-fixture", "community.some-open-skin", "community.kaak-voice", "builtin.future"]) {
+  for (const id of ["community.hostile-fixture", "community.some-open-skin", "community.kaak-voice", "community.ts3-classic-console", "builtin.future"]) {
     assert.equal(isBundledSkin(id), false, id);
   }
 });

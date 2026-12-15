@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
-import { strToU8, unzipSync, zipSync } from "fflate";
+import { strToU8, zipSync } from "fflate";
 import { importSkinPack, resolveSkinCssAssets, SkinPackError } from "./skin-pack.js";
 import { scopeBuiltinThemeForCustomSkin } from "./skin-cascade.js";
 import { APP_VERSION } from "./app-version.js";
-import { BUILTIN_SKIN_CATALOG } from "./skin-catalog.js";
 import { isAppVersionCompatible } from "../../../src/shared/skin-store.js";
 import type { SkinPluginDocument, SkinPluginNode } from "../../../src/shared/skin-plugin.js";
 import { createSkinExtensionWasmPrefixByteImmediateProbe } from "../../test/skin-extension-wasm-fixture.js";
@@ -407,45 +405,6 @@ test("the distributable host chrome toolbar declares its first compatible runtim
     align: "end",
     compact: false,
   });
-});
-
-
-test("the bundled Classic package is reproducible and declares its plugin panel runtime minimum", async () => {
-  const archive = await readFile(new URL("../../public/skins/ts3-classic-console.wskin", import.meta.url));
-  assert.equal(createHash("sha256").update(archive).digest("hex"), "e2b9d5e8d5802648ace2fd230ff3200b3ed837fd8afabb15fc4b13c4430b7785");
-  const entries = unzipSync(new Uint8Array(archive));
-  assert.deepEqual(Object.keys(entries), ["manifest.json", "skin.css", "content.json", "components.json", "chrome.json"]);
-  for (const name of Object.keys(entries)) {
-    const source = await readFile(new URL(`../../../docs/examples/ts3-classic-console/${name}`, import.meta.url));
-    const normalize = (value: Uint8Array) => Buffer.from(value).toString("utf8").split(String.fromCharCode(13, 10)).join(String.fromCharCode(10));
-    assert.equal(normalize(entries[name]), normalize(source), name + " in the archive matches the example source");
-  }
-  const skin = await importSkinPack(new File([archive], "ts3-classic-console.wskin", { type: "application/octet-stream" }));
-  assert.equal(skin.id, "community.ts3-classic-console");
-  assert.equal(skin.name, "Classic");
-  assert.equal(skin.version, "4.1.22");
-  assert.equal(skin.author, "WebSpeak Community");
-  assert.equal(skin.license, "CC-BY-4.0");
-  assert.equal(skin.minAppVersion, "0.3.4-dev.1", "toolbar slots and the placeable plugin rail require the new runtime");
-  assert.ok(isAppVersionCompatible(APP_VERSION, skin.minAppVersion));
-  assert.equal(skin.schemaVersion, 3);
-  assert.equal(BUILTIN_SKIN_CATALOG.find((entry) => entry.id === skin.id)?.version, skin.version);
-  assert.equal(BUILTIN_SKIN_CATALOG.find((entry) => entry.id === skin.id)?.minAppVersion, skin.minAppVersion);
-  assert.deepEqual(skin.chromeData?.hiddenParts, []);
-  assert.deepEqual(skin.chromeData?.slots?.["host.recovery.built-in"], {
-    mode: "toolbar",
-    appearance: "icon",
-    anchor: [
-      "skin.home.ts3-home-console.part-ts-recovery-slot",
-      "skin.voice.ts3-voice-console.part-ts-recovery-slot",
-    ],
-    align: "end",
-    compact: false,
-  });
-  const voice = skin.pluginData?.components.find((component) => component.page === "voice");
-  assert.match(JSON.stringify(voice?.root), /"widget":"voice\.plugin-launcher".*?"pluginPresentation":"drawer-below"/);
-  assert.match(JSON.stringify(voice?.root), /"widget":"voice\.plugin-rail"/);
-  assert.match(skin.css, /\.ws-plugin-drawer\s*\{[^}]*border: 1px solid #7f9db9;/);
 });
 
 test("v4 skin packages validate Wasm entry ABI and cache it as application/wasm", async () => {

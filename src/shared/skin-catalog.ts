@@ -15,8 +15,7 @@ export interface SkinCatalogEntry {
 }
 
 
-export const BUILTIN_CLASSIC_SKIN_ID = "community.ts3-classic-console";
-export const BUILTIN_SKIN_IDS = ["builtin.light", "builtin.dark", BUILTIN_CLASSIC_SKIN_ID] as const;
+export const BUILTIN_SKIN_IDS = ["builtin.light", "builtin.dark"] as const;
 export const RETIRED_KAAK_ID = "community.kaak-voice";
 
 export const BUILTIN_SKIN_CATALOG: SkinCatalogEntry[] = [
@@ -43,16 +42,5 @@ export const BUILTIN_SKIN_CATALOG: SkinCatalogEntry[] = [
     installedAt: 0,
     builtIn: true,
     previewKind: "night",
-  },
-  {
-    id: BUILTIN_CLASSIC_SKIN_ID,
-    name: "Classic",
-    version: "4.1.22",
-    author: "WebSpeak Community",
-    license: "CC-BY-4.0",
-    description: "The WebSpeak community’s classic desktop-style connection and voice layout.",
-    minAppVersion: "0.3.4-dev.1",
-    installedAt: 0,
-    builtIn: true,
   },
 ];
