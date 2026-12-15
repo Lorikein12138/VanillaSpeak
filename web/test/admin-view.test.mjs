@@ -50,9 +50,9 @@ const defaults = path => ({
   "/logs?limit=100": { available: false, entries: [], sessions: [] }, "/audit?limit=50": { events: [] },
   "/skins": { skins: [], defaultSkinId: "builtin.light" },
   "/sounds": { defaultLanguage: "zh", sounds: [
-    { slot: "channel-enter", custom: false, url: "/sounds/ts3-zh/channel-enter.wav" },
-    { slot: "channel-exit", custom: false, url: "/sounds/ts3-zh/channel-exit.wav" },
-    { slot: "channel-disconnect", custom: false, url: "/sounds/ts3-zh/channel-disconnect.wav" },
+    { slot: "channel-enter", custom: false, url: "/api/channel-sounds/default/v1/zh/channel-enter.wav" },
+    { slot: "channel-exit", custom: false, url: "/api/channel-sounds/default/v1/zh/channel-exit.wav" },
+    { slot: "channel-disconnect", custom: false, url: "/api/channel-sounds/default/v1/zh/channel-disconnect.wav" },
   ] },
   "/ts-admin/settings": tsSettings(), "/ts-admin/overview": tsOverview(),
 })[path];
@@ -696,7 +696,7 @@ test("prompt sounds load three slots and reset through the admin API", async () 
     }
     if (path === "/sounds/channel-enter" && init.method === "DELETE") {
       resets++;
-      return Promise.resolve(json({ ok: true, sound: { slot: "channel-enter", custom: false, url: "/sounds/ts3-zh/channel-enter.wav" } }));
+      return Promise.resolve(json({ ok: true, sound: { slot: "channel-enter", custom: false, url: "/api/channel-sounds/default/v1/zh/channel-enter.wav" } }));
     }
     return Promise.resolve(json(defaults(path)));
   };
@@ -711,7 +711,7 @@ test("prompt sounds load three slots and reset through the admin API", async () 
   assert.ok(model.notice);
 });
 
-test("prompt sound language switches the bundled defaults through the admin API", async () => {
+test("tone pattern switches the synthesized defaults through the admin API", async () => {
   let submitted = null;
   handler = (path, init) => {
     if (path === "/sounds" && init.method === "GET") return Promise.resolve(json(defaults("/sounds")));
@@ -728,9 +728,9 @@ test("prompt sound language switches the bundled defaults through the admin API"
   assert.deepEqual(submitted, { language: "en" });
   assert.equal(model.defaultLanguage, "en");
   assert.deepEqual(model.sounds.map(sound => sound.url), [
-    "/sounds/ts3-en/channel-enter.wav",
-    "/sounds/ts3-en/channel-exit.wav",
-    "/sounds/ts3-en/channel-disconnect.wav",
+    "/api/channel-sounds/default/v1/en/channel-enter.wav",
+    "/api/channel-sounds/default/v1/en/channel-exit.wav",
+    "/api/channel-sounds/default/v1/en/channel-disconnect.wav",
   ]);
   assert.ok(model.notice);
 });

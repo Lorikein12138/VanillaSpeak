@@ -1965,6 +1965,8 @@ const skinPluginWidgets = {
     class: "skin-switcher",
     menuLabel: t("skinSelector"),
     options: skinOptions.value,
+    preferencesLabel: activeSkinId.value === BUILTIN_CLASSIC_SKIN_ID ? appearanceCopy(language.value).preferences : undefined,
+    onPreferences: openExtensionPreferences,
     onChange: onSkinChange,
   }),
   "app.language-switcher": () => h(LanguageSwitcher, {

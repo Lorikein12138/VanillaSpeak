@@ -103,6 +103,7 @@ export function usePublicSkin(options: PublicSkinOptions = {}) {
         saveTheme(migrated, { preserveCustomSkins: true });
         void saveLocalPreferences({ schemaVersion: 1, theme: migrated }, operation.signal).catch(() => undefined);
       }
+      if (activeSkinId.value === BUILTIN_CLASSIC_SKIN_ID) return;
       showBuiltIn(preference ?? migrated ?? themeForId(defaultId));
       choice = thirdPartyAllowed.value ? read(customChoiceKey) : null;
       if (!choice && (previousSkin === BUILTIN_CLASSIC_SKIN_ID || (!preference && !migrated && defaultId === BUILTIN_CLASSIC_SKIN_ID))) {
