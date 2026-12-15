@@ -31,10 +31,10 @@ test('malformed or inaccessible storage never grants access; explicit choices su
   assert.equal(unavailable.allowed.value, false); unavailable.set(true); assert.equal(unavailable.allowed.value, true);
   unavailable.set(false); assert.equal(unavailable.allowed.value, false);
 });
-test('built-in Day, Night and Classic bypass consent while community installs require it', () => {
+test('only day and night bypass consent, including user-installed community skins', () => {
   setInstanceAuthorization(false);
-  for (const id of ['builtin.light', 'builtin.dark', 'community.ts3-classic-console']) assert.equal(canUseSkin(id), true);
-  for (const id of ['community.kaak-voice', 'community.illusia-voice', 'community.discord-voice', 'builtin.other']) assert.equal(canUseSkin(id), false);
+  for (const id of ['builtin.light', 'builtin.dark']) assert.equal(canUseSkin(id), true);
+  for (const id of ['community.kaak-voice', 'community.ts3-classic-console', 'community.discord-voice', 'builtin.other']) assert.equal(canUseSkin(id), false);
   setInstanceAuthorization(true);
   for (const id of ['community.kaak-voice', 'community.ts3-classic-console']) assert.equal(canUseSkin(id), true);
   setInstanceAuthorization(false);

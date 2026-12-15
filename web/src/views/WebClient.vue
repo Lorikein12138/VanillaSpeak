@@ -991,7 +991,6 @@ import { useWebClientChannels, type TreeChannel } from "../composables/useWebCli
 import { useWebClientConnection } from "../composables/useWebClientConnection.js";
 import { useWebClientMembers } from "../composables/useWebClientMembers.js";
 import PluginPanel from "../components/PluginPanel.vue";
-import { BUILTIN_CLASSIC_SKIN_ID } from "../../../src/shared/skin-catalog.js";
 import { OFFICIAL_SKIN_IDS } from "../services/instance-authorization.js";
 import HostChrome from "../components/HostChrome.vue";
 import WorkspaceInviteDialog from "../components/web-client/WorkspaceInviteDialog.vue";
@@ -1251,7 +1250,6 @@ const homeWelcomeText = computed(() => clubLobby.value ? customWelcomeText.value
 const extensionPreferences = ref<InstanceType<typeof ExtensionPreferences> | null>(null);
 const homeHeader = ref<InstanceType<typeof WebClientHeader> | null>(null);
 const workspaceSkinSwitcher = ref<InstanceType<typeof SkinSwitcher> | null>(null);
-const classicSkinSwitcher = ref<InstanceType<typeof SkinSwitcher> | null>(null);
 const mobileSkinSwitcher = ref<InstanceType<typeof SkinSwitcher> | null>(null);
 function openExtensionPreferences(trigger: HTMLElement | null) {
   extensionPreferences.value?.open(trigger);
@@ -1265,8 +1263,6 @@ async function focusActiveSkinSwitcher() {
   await nextTick();
   if (!showVoiceShell.value) {
     homeHeader.value?.focusSkinSwitcher();
-  } else if (activeSkinId.value === BUILTIN_CLASSIC_SKIN_ID && classicSkinSwitcher.value?.focusTrigger()) {
-    return;
   } else if (isMobileViewport.value) {
     selectMobileSection("more");
     await nextTick();
@@ -1278,13 +1274,10 @@ async function focusActiveSkinSwitcher() {
 const publicSkin = usePublicSkin({ activeSkin, appVersion: () => appVersion.value });
 const { activeSkinId, skinReady, skinLoadError, installedSkins, catalogSkins,
   select: onSkinChange, initialize: initializeSkin, switchToBuiltIn, switchToBuiltInAfterLoadError } = publicSkin;
-const headerSkinId = computed(() => activeSkinId.value === BUILTIN_CLASSIC_SKIN_ID
-  ? BUILTIN_CLASSIC_SKIN_ID
-  : hostTheme.value === "dark" ? BUILTIN_DARK_SKIN : BUILTIN_LIGHT_SKIN);
+const headerSkinId = computed(() => hostTheme.value === "dark" ? BUILTIN_DARK_SKIN : BUILTIN_LIGHT_SKIN);
 const skinOptions = computed<SkinOption[]>(() => [
   { value: BUILTIN_LIGHT_SKIN, label: appearanceCopy(language.value).day, icon: "sun" },
   { value: BUILTIN_DARK_SKIN, label: appearanceCopy(language.value).night, icon: "moon" },
-  { value: BUILTIN_CLASSIC_SKIN_ID, label: "Classic", icon: "compass" },
 ]);
 const extensionSkinOptions = computed<SkinOption[]>(() => [
   ...catalogSkins.value.filter(skin => !skin.builtIn).map((skin) => ({
@@ -1964,13 +1957,10 @@ const skinPluginWidgets = {
     }, [h("span", { class: "ws-home-identity-provider-label", "data-ws-part": "home.identity-provider.label", "aria-hidden": "true" }, providerLabel)]);
   },
   "app.skin-switcher": () => h(SkinSwitcher, {
-    ref: classicSkinSwitcher,
     modelValue: headerSkinId.value,
     class: "skin-switcher",
     menuLabel: t("skinSelector"),
     options: skinOptions.value,
-    preferencesLabel: activeSkinId.value === BUILTIN_CLASSIC_SKIN_ID ? appearanceCopy(language.value).preferences : undefined,
-    onPreferences: openExtensionPreferences,
     onChange: onSkinChange,
   }),
   "app.language-switcher": () => h(LanguageSwitcher, {

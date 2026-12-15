@@ -13,10 +13,6 @@ function global(name, value) {
   if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
   Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
 }
-const classicUrl = "/skins/ts3-classic-console.wskin";
-const classicArchive = await readFile(new URL("../public" + classicUrl, import.meta.url));
-const withClassic = (fallback) => async (url, ...args) => url === classicUrl
-  ? new Response(classicArchive) : fallback(url, ...args);
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
@@ -97,8 +93,28 @@ test('without instance consent, cached third-party packages are never read or in
   assert.equal(reads, 0);
   assert.equal(view.activeSkinId.value, 'builtin.light');
   assert.equal(view.activeSkin.value, null);
-  assert.deepEqual(view.catalogSkins.value.map(skin => skin.id), ['builtin.light', 'builtin.dark', 'community.ts3-classic-console']);
+  assert.deepEqual(view.catalogSkins.value.map(skin => skin.id), ['builtin.light', 'builtin.dark']);
   assert.equal(view.skinLoadError.value, null, 'declining is not a skin loading error');
+});
+
+test("an old built-in Classic selection falls back to the saved Day or Night preference", async () => {
+  const classicId = "community.ts3-classic-console";
+  authorization.setInstanceAuthorization(false);
+  theme.saveTheme("dark");
+  storage.set("webspeak:active-skin", classicId);
+  const requests = [];
+  handler = async url => {
+    requests.push(url);
+    return json({ skins: [], defaultSkinId: classicId });
+  };
+  const view = page();
+  await view.initialize();
+
+  assert.deepEqual(requests, ["/api/skins"]);
+  assert.equal(view.activeSkinId.value, "builtin.dark");
+  assert.equal(runtime.getStoredSkinId(), "builtin.dark");
+  assert.equal(view.skinLoadError.value, null);
+  assert.deepEqual(view.catalogSkins.value.map(({ id }) => id), ["builtin.light", "builtin.dark"]);
 });
 
 test('revoking consent cancels an in-flight custom load and removes an already active skin', async () => {
@@ -114,93 +130,6 @@ test('revoking consent cancels an in-flight custom load and removes an already a
   assert.equal(view.activeSkinId.value, 'builtin.light');
   assert.equal(elements.has('webspeak-active-custom-skin'), false);
   assert.equal(elements.has('webspeak-active-custom-skin-base'), false);
-});
-
-test('Classic loads its bundled package before consent, persists across reload and survives revocation', async () => {
-  authorization.setInstanceAuthorization(false);
-  installed.set('community.ts3-classic-console', skin('community.ts3-classic-console'));
-  const requested = [];
-  const serve = withClassic(handler);
-  handler = async (url, ...args) => { requested.push(url); return serve(url, ...args); };
-  const view = page({ timeoutMs: 3000 });
-  await view.select('community.ts3-classic-console');
-  assert.equal(view.activeSkinId.value, 'community.ts3-classic-console');
-  assert.equal(view.activeSkin.value.version, '4.1.22');
-  assert.deepEqual(requested, [classicUrl]);
-  assert.equal(elements.has('webspeak-active-custom-skin'), true);
-  scope.stop();
-  scope = effectScope();
-  const reloaded = page({ timeoutMs: 3000 });
-  await reloaded.initialize();
-  assert.equal(reloaded.activeSkinId.value, 'community.ts3-classic-console');
-  authorization.setInstanceAuthorization(true);
-  await reloaded.initialize();
-  authorization.setInstanceAuthorization(false);
-  await nextTurn();
-  assert.equal(reloaded.activeSkinId.value, 'community.ts3-classic-console');
-  assert.equal(elements.has('webspeak-active-custom-skin'), true);
-  assert.equal(reloaded.skinLoadError.value, null);
-});
-
-test('an instance default of Classic loads without instance consent', async () => {
-  authorization.setInstanceAuthorization(false);
-  installed.set('community.ts3-classic-console', skin('community.ts3-classic-console'));
-  handler = withClassic(async () => json({ skins: [], defaultSkinId: 'community.ts3-classic-console' }));
-  const view = page({ timeoutMs: 3000 });
-  await view.initialize();
-  assert.equal(view.activeSkinId.value, 'community.ts3-classic-console');
-  assert.equal(elements.has('webspeak-active-custom-skin'), true);
-});
-
-test("Classic preference survives reload and rapid permission toggles while its package is loading", async () => {
-  authorization.setInstanceAuthorization(false);
-  const stalled = deferred();
-  const served = deferred();
-  handler = async url => {
-    if (url === classicUrl) { served.resolve(); return stalled.promise; }
-    return json({ skins: [] });
-  };
-  const first = page({ timeoutMs: 3000 });
-  const pending = first.select("community.ts3-classic-console");
-  await served.promise;
-  authorization.setInstanceAuthorization(true);
-  authorization.setInstanceAuthorization(false);
-  assert.equal(runtime.getStoredSkinId(), "community.ts3-classic-console");
-  scope.stop();
-  scope = effectScope();
-  handler = withClassic(handler);
-  const reloaded = page({ timeoutMs: 3000 });
-  await reloaded.initialize();
-  await pending;
-  assert.equal(reloaded.activeSkinId.value, "community.ts3-classic-console");
-  assert.equal(runtime.getStoredSkinId(), "community.ts3-classic-console");
-});
-
-test("a stalled Classic load cannot leave revoked third-party styling active", async () => {
-  installed.set("sample.a", skin("sample.a"));
-  const view = page({ timeoutMs: 3000 });
-  await view.initialize();
-  await view.select("sample.a");
-  assert.equal(view.activeSkinId.value, "sample.a");
-  assert.equal(elements.has("webspeak-active-custom-skin"), true);
-
-  const archive = deferred();
-  const requested = deferred();
-  handler = url => {
-    assert.equal(url, classicUrl);
-    requested.resolve();
-    return archive.promise;
-  };
-  const pending = view.select("community.ts3-classic-console");
-  await requested.promise;
-  authorization.setInstanceAuthorization(false);
-  assert.equal(view.activeSkin.value, null);
-  assert.equal(view.activeSkinId.value, "builtin.light");
-  assert.equal(elements.has("webspeak-active-custom-skin"), false);
-  assert.equal(runtime.getStoredSkinId(), "community.ts3-classic-console");
-  archive.resolve(new Response(classicArchive));
-  await pending;
-  assert.equal(view.activeSkinId.value, "community.ts3-classic-console");
 });
 
 test("a late custom activation cannot replace a newer built-in choice", async () => {
