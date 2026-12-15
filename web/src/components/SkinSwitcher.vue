@@ -55,6 +55,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import Icon from "./Icon.vue";
+import { BUILTIN_SKIN_IDS } from "../../../src/shared/skin-catalog.js";
+import { focusHostButton } from "../services/host-chrome.js";
 
 export interface SkinOption {
   value: string;
@@ -76,7 +78,7 @@ const emit = defineEmits<{
   preferences: [trigger: HTMLElement | null];
 }>();
 
-const options = computed(() => props.options.filter(({ value }) => value === "builtin.light" || value === "builtin.dark"));
+const options = computed(() => props.options.filter(({ value }) => BUILTIN_SKIN_IDS.some(id => id === value)));
 const selectedOption = computed(() => options.value.find((option) => option.value === props.modelValue) ?? options.value[0] ?? {
   value: props.modelValue,
   label: props.menuLabel,
@@ -104,8 +106,8 @@ function openPreferences() {
   emit("preferences", trigger.value);
 }
 
-function focusTrigger(): void {
-  trigger.value?.focus();
+function focusTrigger(): boolean {
+  return focusHostButton(trigger.value);
 }
 defineExpose({ focusTrigger });
 

@@ -215,6 +215,7 @@ import {
   type FloatingPosition,
 } from "../services/host-floating-placement.js";
 import { shouldShowRecovery, type HostPartRect } from "../services/host-chrome-visibility.js";
+import { BUILTIN_CLASSIC_SKIN_ID } from "../../../src/shared/skin-catalog.js";
 import { appearanceCopy } from "../i18n/appearance.js";
 import { setInstanceAuthorization, thirdPartyAllowed } from "../services/instance-authorization.js";
 import {
@@ -226,7 +227,7 @@ import {
   resolveHostRecoveryPresentation,
 } from "../services/host-recovery-presentation.js";
 
-const props = withDefaults(defineProps<{ language: SiteLanguage; connected?: boolean; pluginLibraryAvailable?: boolean; preferencesAvailable?: boolean }>(), { connected: false });
+const props = withDefaults(defineProps<{ language: SiteLanguage; connected?: boolean; pluginLibraryAvailable?: boolean; preferencesAvailable?: boolean; skinLauncherMounted?: boolean; skinSurfaceActive?: boolean }>(), { connected: false });
 const emit = defineEmits<{ preferences: [restoreFocus: () => boolean] }>();
 const copy = computed(() => hostChromeCopy[props.language] ?? hostChromeCopy.en);
 
@@ -377,10 +378,14 @@ const layer: HostOwnedLayer | null = createHostOwnedLayer("recovery", RECOVERY_L
 // third-party skin is active the entry is persistent and this sample only
 // matters for the official-skin fallback.
 const launcherReachable = ref(true);
+const skinSwitcherReachable = ref(true);
+const classicActive = computed(() => hostChromeActiveSkinId.value === BUILTIN_CLASSIC_SKIN_ID);
+const recoveryAllowed = computed(() => thirdPartyAllowed.value || classicActive.value);
 const showRecovery = computed(() => shouldShowRecovery({
   connected: props.connected && Boolean(props.pluginLibraryAvailable),
-  thirdPartyAllowed: thirdPartyAllowed.value,
-  thirdPartySkinActive: isThirdPartySkinActive(),
+  thirdPartyAllowed: recoveryAllowed.value,
+  skinNeedsRecovery: isThirdPartySkinActive() || props.skinSurfaceActive || !skinSwitcherReachable.value && classicActive.value
+    || Boolean(slotConfig.value || builtInSlotConfig.value || librarySlotConfig.value),
   launcherHiddenByConfig: isHostPartHidden("host.plugins.launcher"),
   launcherReachable: launcherReachable.value,
 }));
@@ -395,7 +400,7 @@ const groupToolbarElement = ref<HTMLElement | null>(null);
 const builtInToolbarElement = ref<HTMLElement | null>(null);
 const libraryToolbarElement = ref<HTMLElement | null>(null);
 
-const recoveryVisible = computed(() => showRecovery.value || (shortcutOpen.value && thirdPartyAllowed.value));
+const recoveryVisible = computed(() => showRecovery.value || (shortcutOpen.value && recoveryAllowed.value));
 
 /**
  * Optional anchor from the active skin's chrome.json. Only third-party skins
@@ -403,7 +408,7 @@ const recoveryVisible = computed(() => showRecovery.value || (shortcutOpen.value
  * to the default corner whenever an anchor stops being usable.
  */
 const slotConfig = computed(() => thirdPartyAllowed.value ? activeHostSlot("host.recovery") : undefined);
-const builtInSlotConfig = computed(() => thirdPartyAllowed.value ? activeHostSlot("host.recovery.built-in") : undefined);
+const builtInSlotConfig = computed(() => recoveryAllowed.value ? activeHostSlot("host.recovery.built-in") : undefined);
 const librarySlotConfig = computed(() => thirdPartyAllowed.value ? activeHostSlot("host.recovery.library") : undefined);
 const groupToolbarConfig = computed<SkinChromeSlot | undefined>(() => slotConfig.value?.mode === "toolbar" ? slotConfig.value : undefined);
 const capsuleSlotConfig = computed<SkinChromeSlot | undefined>(() => slotConfig.value?.mode === "toolbar" ? undefined : slotConfig.value);
@@ -449,7 +454,8 @@ const libraryActionState = computed(() => ({
 const presentation = computed(() => resolveHostRecoveryPresentation({
   visible: recoveryVisible.value,
   shortcutOpen: shortcutOpen.value,
-  libraryAvailable: Boolean(props.pluginLibraryAvailable),
+  libraryAvailable: thirdPartyAllowed.value && Boolean(props.pluginLibraryAvailable),
+  skinLauncherReachable: Boolean(props.skinLauncherMounted) && !isHostPartHidden("host.plugins.launcher") && launcherReachable.value,
   builtIn: builtInActionState.value,
   library: libraryActionState.value,
 }));
@@ -757,7 +763,7 @@ function openLibrary(event: MouseEvent) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.repeat || !thirdPartyAllowed.value) return;
+  if (event.repeat || !recoveryAllowed.value) return;
   if (event.key === "Escape" && shortcutOpen.value && !document.querySelector("dialog[open]")) {
     onRecoveryEscape();
     return;
@@ -769,7 +775,7 @@ function onKeydown(event: KeyboardEvent) {
     shortcutOpen.value = true;
     shortcutExpanded.value = true;
     void nextTick(() => {
-      if (!shortcutOpen.value || !thirdPartyAllowed.value) return;
+      if (!shortcutOpen.value || !recoveryAllowed.value) return;
       // The shortcut always brings back the complete capsule, even while a
       // toolbar anchor is healthy.
       syncPopover();
@@ -783,6 +789,7 @@ function onKeydown(event: KeyboardEvent) {
 let reachabilityTimer: ReturnType<typeof setInterval> | undefined;
 function refreshLauncherReachability() {
   launcherReachable.value = isHostPartVisuallyReachable("host.plugins.launcher");
+  skinSwitcherReachable.value = isHostPartVisuallyReachable("skin.trigger");
 }
 
 watch(

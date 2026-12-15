@@ -5,18 +5,24 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { VoiceBridge, createTrustedProxies, resolveClientIp, type VoiceBridgeOptions } from "./voice-bridge.js";
 import type { Logger } from "../logger.js";
-import { formatTeamSpeakTarget, type TeamSpeakTarget } from "../domain/teamspeak-target.js";
+import type { TeamSpeakTarget } from "../domain/teamspeak-target.js";
 import { formatTeamSpeakConnectionTarget, parseTeamSpeakConnectionTarget } from "../domain/teamspeak-connection-target.js";
 import { resolveTeamSpeakTarget, TeamSpeakAliasLookupError } from "./teamspeak-alias.js";
 import { createAdminRouter } from "../admin/admin-router.js";
 import type { AdminService } from "../admin/admin-service.js";
 import { AdminSessionStore } from "../admin/admin-session.js";
-import { isSafeOpenTargetForPrefill, resolveSafeOpenTarget, TeamSpeakTargetResolutionError } from "../security/open-target-policy.js";
+import { isRestrictedAddress, isSafeOpenTargetForPrefill, resolveSafeOpenTarget, TeamSpeakTargetResolutionError } from "../security/open-target-policy.js";
 import { parseIdentity } from "@honeybbq/teamspeak/client";
 import { JoinRateLimiter } from "./join-rate-limit.js";
 import type { ConfiguredAccelerationRelay } from "./acceleration-relay.js";
 import { parseDelegatedVoiceSession, createVoiceGatewayAuthHeaders, type DelegatedVoiceSession } from "./voice-gateway-auth.js";
 import type { SkinRegistry } from "../admin/skin-registry.js";
+import { DEFAULT_CHANNEL_SOUND_ROUTE, sendAudioBytes, serveDefaultChannelSound } from "./channel-sound-tones.js";
+import type { ChannelSoundStore } from "../admin/channel-sound-store.js";
+import {
+  CHANNEL_SOUND_SLOTS, channelSoundDefaultUrl, channelSoundSummary, isChannelSoundSlot,
+  type ChannelSoundLanguage,
+} from "../shared/channel-sounds.js";
 import { resolveVisitorTotal } from "./visitor-count.js";
 import type { PluginRegistry } from "../plugins/registry.js";
 import { PluginRuntime } from "../plugins/runtime.js";
@@ -32,6 +38,7 @@ export interface WebServerOptions {
   voiceBridgeOptions: VoiceBridgeOptions;
   adminService: AdminService;
   skinRegistry?: SkinRegistry;
+  channelSoundStore?: ChannelSoundStore;
   pluginRegistry?: PluginRegistry;
   pluginRuntime?: { port?: number; host?: string; publicOrigin?: string; maxWorkers?: number };
   logger: Logger;
@@ -165,6 +172,52 @@ export function createWebServer(options: WebServerOptions): WebServer {
     response.send(preview.bytes);
   });
 
+  // Publish the active tone pattern and use uploaded audio for customized slots.
+  app.get("/api/channel-sounds", async (_request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    let defaultLanguage: ChannelSoundLanguage = "zh";
+    let sounds: Record<string, { url: string }> = {};
+    try {
+      const stored = await options.channelSoundStore?.list() ?? [];
+      if (options.channelSoundStore) defaultLanguage = await options.channelSoundStore.defaultLanguage();
+      const bySlot = new Map(stored.map(sound => [sound.slot, sound]));
+      sounds = Object.fromEntries(CHANNEL_SOUND_SLOTS.map(slot => {
+        const sound = bySlot.get(slot) ?? { slot, custom: false as const };
+        return [slot, { url: channelSoundSummary(sound, defaultLanguage).url }];
+      }));
+    } catch (error: unknown) {
+      logger.warn({ err: error instanceof Error ? error.message : String(error) }, "Channel sound manifest could not be read");
+      defaultLanguage = "zh";
+      sounds = Object.fromEntries(CHANNEL_SOUND_SLOTS.map(slot => [slot, { url: channelSoundDefaultUrl("zh", slot) }]));
+    }
+    response.json({ defaultLanguage, sounds });
+  });
+
+  app.get(DEFAULT_CHANNEL_SOUND_ROUTE, serveDefaultChannelSound);
+
+  app.get("/api/channel-sounds/:slot", async (request, response) => {
+    const slot = request.params.slot;
+    if (!isChannelSoundSlot(slot)) {
+      response.status(404).json({ ok: false, code: "SOUND_SLOT_INVALID" });
+      return;
+    }
+    try {
+      const sound = await options.channelSoundStore?.read(slot);
+      if (!sound) {
+        response.status(404).json({ ok: false, code: "SOUND_NOT_FOUND" });
+        return;
+      }
+      response.setHeader("Content-Type", sound.mime);
+      response.setHeader("Cache-Control", request.query.v === sound.version
+        ? "public, max-age=31536000, immutable"
+        : "no-cache");
+      sendAudioBytes(request, response, sound.bytes);
+    } catch (error: unknown) {
+      logger.warn({ err: error instanceof Error ? error.message : String(error), slot }, "Channel sound could not be read");
+      response.status(503).json({ ok: false, code: "SOUND_STORAGE_UNAVAILABLE" });
+    }
+  });
+
   app.post("/api/join-ticket", async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     if (!request.is("application/json") || !isSameOrigin(request)) {
@@ -211,7 +264,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
       response.status(400).json({ ok: false, code: "INVITE_INVALID" });
       return;
     }
-    let targetText = workspaceInvite ? formatTeamSpeakTarget(workspaceInvite.target) : managedInvite?.target ?? policy.defaultTarget;
+    let targetText = workspaceInvite ? formatTeamSpeakConnectionTarget({ kind: "address", target: workspaceInvite.target }) : managedInvite?.target ?? policy.defaultTarget;
     let target: TeamSpeakTarget;
     let invitationTarget: TeamSpeakTarget;
     let serverPassword = workspaceInvite?.serverPassword ?? policy.serverPassword;
@@ -245,7 +298,12 @@ export function createWebServer(options: WebServerOptions): WebServer {
       invitationTarget = { ...target };
       // Open-mode defaults are user targets too; validate the resolved address
       // and pass that exact IP to the voice connection to prevent DNS rebinding.
-      if (!managedInvite && policy.accessMode === "open") target = await resolveSafeOpenTarget(target);
+      if (!managedInvite && policy.accessMode === "open") {
+        target = await resolveSafeOpenTarget(target);
+        // An automatic voice destination can change across SRV lookups. Share
+        // the actual public endpoint so a channel ID stays on the same server.
+        if (invitationTarget.autoPort && !isRestrictedAddress(target.host)) invitationTarget = { ...target };
+      }
     } catch (error) {
       response.status(400).json({ ok: false, code: error instanceof TeamSpeakAliasLookupError || error instanceof TeamSpeakTargetResolutionError ? "HOST_NOT_FOUND" : "TARGET_NOT_ALLOWED" });
       return;
@@ -299,6 +357,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     getSessionSummaries: () => voiceBridge.getSessionSummaries(),
     terminateSession: (id) => voiceBridge.terminateSession(id),
     skinRegistry: options.skinRegistry,
+    channelSoundStore: options.channelSoundStore,
     pluginRegistry: options.pluginRegistry,
     pluginRuntime,
     version: options.version,

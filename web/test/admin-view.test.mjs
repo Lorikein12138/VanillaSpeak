@@ -49,6 +49,11 @@ const defaults = path => ({
   "/diagnostics": { gateway: { version: "test", node: "test", platform: "test", arch: "test" }, database: { schemaVersion: 1 }, sessions: { created: 0 } },
   "/logs?limit=100": { available: false, entries: [], sessions: [] }, "/audit?limit=50": { events: [] },
   "/skins": { skins: [], defaultSkinId: "builtin.light" },
+  "/sounds": { defaultLanguage: "zh", sounds: [
+    { slot: "channel-enter", custom: false, url: "/api/channel-sounds/default/v1/zh/channel-enter.wav" },
+    { slot: "channel-exit", custom: false, url: "/api/channel-sounds/default/v1/zh/channel-exit.wav" },
+    { slot: "channel-disconnect", custom: false, url: "/api/channel-sounds/default/v1/zh/channel-disconnect.wav" },
+  ] },
   "/ts-admin/settings": tsSettings(), "/ts-admin/overview": tsOverview(),
 })[path];
 
@@ -98,13 +103,45 @@ async function mount(path = "/admin/server") {
   assert.equal(state.loading, false);
 }
 
+test("generic plugin config renders empty string fields as editable strings and saves private values", async () => {
+  const { createSSRApp } = await import("vue");
+  const { renderToString } = await import("vue/server-renderer");
+  const { default: Component } = await vite.ssrLoadModule("/src/components/admin/PluginConfigValue.vue");
+  const labels = { type: "type", key: "key", keyHelp: "help", value: "value", add: "add", remove: "remove" };
+  const html = await renderToString(createSSRApp(Component, { modelValue: { baseUrl: "", keys: ["", "model-value"], enabled: false }, labels, secret: true }));
+  assert.equal(html.match(/type="password"/g)?.length, 3);
+  assert.equal(html.match(/<select aria-label="value"/g)?.length, 1);
+  assert.match(html, /<option value="string"/);
+  assert.doesNotMatch(html, /<option value="text"/);
+
+  const { useAdminPlugins } = await vite.ssrLoadModule("/src/composables/useAdminPlugins.ts");
+  const id = "community.no-template";
+  const record = { manifest: { id, server: {} }, settings: { scope: "instance", targets: [], config: {} } };
+  let saved;
+  const model = useAdminPlugins({
+    plugins: async () => ({ plugins: [record] }), pluginRuntime: async () => ({ runtime: { publicOrigin: "" } }),
+    pluginStore: async () => ({ entries: [] }),
+    configurePlugin: async (_id, _rev, body) => { saved = body; return { plugin: record }; },
+  });
+  await model.load();
+  model.drafts[id].serverConfigAction = "replace";
+  const fields = { baseUrl: "https://example.invalid:1234", enabled: false, keys: ["", "secret"] };
+  model.setConfigValue(id, "serverConfig", fields);
+  await model.save(record);
+  assert.deepEqual(saved.serverConfig, fields);
+  assert.deepEqual(saved.config, {});
+  assert.equal(model.drafts[id].serverConfig, "");
+});
+
 test("nickname defaults load and save without forcing the voice port", async () => {
   handler = path => Promise.resolve(json(path === "/server" ? settings({ target: "team eco" }) : defaults(path)));
   await mount();
   assert.equal(serverModel.serverForm.address, "team eco");
   assert.equal(serverModel.serverForm.port, "");
   serverModel.serverForm.address = "voice.example.com";
-  assert.equal(serverModel.serverForm.port, "9987");
+  assert.equal(serverModel.serverForm.port, "");
+  serverModel.serverForm.address = "voice.example.com:11222";
+  assert.equal(serverModel.serverForm.port, "11222");
   serverModel.serverForm.address = "another guild";
   assert.equal(serverModel.serverForm.port, "");
   handler = (path, init) => {
@@ -646,6 +683,58 @@ test("leaving TS management discards a late response and logout clears saved cre
   assert.equal(model.form.apiKey, ""); assert.equal(model.form.password, ""); assert.equal(model.settings.hasApiKey, false);
 });
 
+test("prompt sounds load three slots and reset through the admin API", async () => {
+  const version = "a".repeat(64);
+  const bundled = defaults("/sounds").sounds;
+  const uploaded = { ...bundled[0], custom: true, name: "enter.wav", mime: "audio/wav",
+    size: 1024, updatedAt: "2026-12-11T00:00:00Z", version,
+    url: `/api/channel-sounds/channel-enter?v=${version}` };
+  let resets = 0;
+  handler = (path, init) => {
+    if (path === "/sounds" && init.method === "GET") {
+      return Promise.resolve(json({ defaultLanguage: "zh", sounds: [uploaded, bundled[1], bundled[2]] }));
+    }
+    if (path === "/sounds/channel-enter" && init.method === "DELETE") {
+      resets++;
+      return Promise.resolve(json({ ok: true, sound: { slot: "channel-enter", custom: false, url: "/api/channel-sounds/default/v1/zh/channel-enter.wav" } }));
+    }
+    return Promise.resolve(json(defaults(path)));
+  };
+  await mount("/admin/sounds");
+  const model = reactive(state.adminSounds);
+  assert.deepEqual(model.sounds.map(sound => sound.slot), ["channel-enter", "channel-exit", "channel-disconnect"]);
+  assert.equal(model.sounds.find(sound => sound.slot === "channel-enter").custom, true);
+  await model.resetSlot("channel-enter");
+  assert.equal(resets, 1);
+  assert.equal(model.sounds.length, 3);
+  assert.equal(model.sounds.find(sound => sound.slot === "channel-enter").custom, false);
+  assert.ok(model.notice);
+});
+
+test("tone pattern switches the synthesized defaults through the admin API", async () => {
+  let submitted = null;
+  handler = (path, init) => {
+    if (path === "/sounds" && init.method === "GET") return Promise.resolve(json(defaults("/sounds")));
+    if (path === "/sounds/language" && init.method === "PUT") {
+      submitted = JSON.parse(init.body);
+      return Promise.resolve(json({ ok: true, defaultLanguage: "en" }));
+    }
+    return Promise.resolve(json(defaults(path)));
+  };
+  await mount("/admin/sounds");
+  const model = reactive(state.adminSounds);
+  assert.equal(model.defaultLanguage, "zh");
+  await model.setLanguage("en");
+  assert.deepEqual(submitted, { language: "en" });
+  assert.equal(model.defaultLanguage, "en");
+  assert.deepEqual(model.sounds.map(sound => sound.url), [
+    "/api/channel-sounds/default/v1/en/channel-enter.wav",
+    "/api/channel-sounds/default/v1/en/channel-exit.wav",
+    "/api/channel-sounds/default/v1/en/channel-disconnect.wav",
+  ]);
+  assert.ok(model.notice);
+});
+
 test("TS administration actually renders transport forms, operations and all five translations", async () => {
   const { createSSRApp } = await import("vue");
   const { renderToString } = await import("vue/server-renderer");
@@ -704,13 +793,13 @@ test("WebSpeak routes work in open and fixed modes without any TS management req
       return Promise.resolve(json(path === "/server" ? init.method === "PUT" ? { ok: true, settings: settings({ accessMode }) } : settings({ accessMode }) : defaults(path)));
     };
     await mount("/admin");
-    for (const route of ["/admin/server", "/admin/operations", "/admin/skins", "/admin"]) {
+    for (const route of ["/admin/server", "/admin/operations", "/admin/skins", "/admin/sounds", "/admin"]) {
       await router.push(route); await nextTurn();
     }
     serverModel.serverForm.siteName = "Saved without Query";
     await serverModel.saveServerSettings();
     assert.equal(state.errorMessage, "");
-    assert.ok(paths.includes("/sessions")); assert.ok(paths.includes("/skins"));
+    assert.ok(paths.includes("/sessions")); assert.ok(paths.includes("/skins")); assert.ok(paths.includes("/sounds"));
     app.unmount(); app = null;
   }
 });

@@ -850,7 +850,7 @@
 
     <PluginPanel :session-token="pluginSession" :gateway-url="pluginVoiceSocket?.url ?? ''" :connected="voiceState.connected" :language="language" :toolbar-target="skinPluginToolbar?.element ?? pluginToolbarTarget" :rail-target="resolvedPluginRailTarget" :presentation="skinPluginToolbar?.presentation ?? (OFFICIAL_SKIN_IDS.has(activeSkinId) ? 'drawer-below' : 'dialog')" />
     <HostChrome :language="language" :connected="voiceState.connected" :plugin-library-available="voiceState.connected && Boolean(pluginSession)"
-      :preferences-available="showVoiceShell && Boolean(activeSkin)" @preferences="openRecoveryPreferences" />
+      :skin-launcher-mounted="Boolean(skinPluginToolbar)" :skin-surface-active="skinPluginSurfaceActive || skinRuntimePluginSurfaceActive" :preferences-available="showVoiceShell && Boolean(activeSkin)" @preferences="openRecoveryPreferences" />
     <IdentityImportDialog
       v-if="identityImportOpen"
       v-model="identityImportText"
@@ -921,6 +921,8 @@
       :model="audioSettingsState"
       :controls="audioControls"
       :microphone-error="voiceState.microphoneError"
+      :platform="platformProfile"
+      @update:accompaniment-while-hidden="setAccompanimentWhileHidden"
       :t="t"
       :localized-message="localizedMessage"
       :range-style="rangeStyle"
@@ -989,6 +991,7 @@ import { useWebClientChannels, type TreeChannel } from "../composables/useWebCli
 import { useWebClientConnection } from "../composables/useWebClientConnection.js";
 import { useWebClientMembers } from "../composables/useWebClientMembers.js";
 import PluginPanel from "../components/PluginPanel.vue";
+import { BUILTIN_CLASSIC_SKIN_ID } from "../../../src/shared/skin-catalog.js";
 import { OFFICIAL_SKIN_IDS } from "../services/instance-authorization.js";
 import HostChrome from "../components/HostChrome.vue";
 import WorkspaceInviteDialog from "../components/web-client/WorkspaceInviteDialog.vue";
@@ -1007,11 +1010,18 @@ import { BUILTIN_DARK_SKIN, BUILTIN_LIGHT_SKIN } from "../services/skin-runtime.
 import { applyTheme, getStoredTheme, hostTheme } from "../services/theme.js";
 import { createScreenWakeLockController, getScreenWakeLockApi, type ScreenWakeLockController, type ScreenWakeLockSnapshot } from "../services/screen-wake-lock.js";
 import { createMobileAwayController, type MobileAwayController } from "../services/mobile-away.js";
+import { resolvePlatform, readPlatformSignals, type PlatformProfile } from "../services/platform-profile.js";
 import { createSkinPluginQuickServerProjection, safeSkinServerDisplayName } from "../services/skin-plugin-context.js";
-import { resolveSkinMessages } from "../services/skin-content.js";
+import { loadSkinPluginAuthoringDocument } from "../services/skin-plugin-authoring.js";
 import type { SkinPluginDocument, SkinPluginWidgetOptions } from "../../../src/shared/skin-plugin.js";
-import { combineTeamSpeakTarget, DEFAULT_TEAM_SPEAK_PORT, isValidTeamSpeakPort, splitTeamSpeakTarget } from "../services/teamspeak-target.js";
+import { combineTeamSpeakTarget, isValidTeamSpeakPort, splitTeamSpeakTarget } from "../services/teamspeak-target.js";
+import { resolveSkinMessages } from "../services/skin-content.js";
 
+// Platform profile shared by the voice composable and the settings UI, so both sides
+// agree on desktop vs mobile/shell (external review I3). Declared before the composable
+// because the composable receives it as a lazy accessor rather than a frozen value; the
+// server's `mobile` flag is folded in below, once the public config has been loaded.
+const platformProfile = shallowRef<PlatformProfile>(resolvePlatform(readPlatformSignals()));
 const {
   state: voiceState,
   serverInfo: voiceServerInfo,
@@ -1021,6 +1031,7 @@ const {
   channels,
   chatMessages,
   serverEvents,
+  channelActivity,
   pokeNotifications,
   microphoneMuted,
   backgroundCallAvailable,
@@ -1057,6 +1068,8 @@ const {
   toggleOutputMute,
   setVoxThreshold,
   setNotificationVolume,
+  notificationSoundsEnabled,
+  setNotificationSoundsEnabled,
   prepareInputDevices,
   refreshAudioDevices,
   setInputDevice,
@@ -1064,6 +1077,7 @@ const {
   startMicrophoneTest,
   stopMicrophoneTest,
   playNotification,
+  preloadChannelSounds,
   connect,
   reconnectNow,
   reconnectWebRtc,
@@ -1080,6 +1094,8 @@ const {
   setMicrophoneMuted,
   accompanimentActive,
   accompanimentErrorCode,
+  accompanimentWhileHidden,
+  setAccompanimentWhileHidden,
   screenShareStreams,
   screenShareActive,
   screenShareStarting,
@@ -1103,7 +1119,7 @@ const {
   createInvite,
   measureVoiceAudioStatus,
   sessionTrace,
-} = useVoiceWebSocket();
+} = useVoiceWebSocket({ platform: () => platformProfile.value });
 const performance = useWebClientPerformance(computed(() => voiceState.connected), measureVoiceAudioStatus, sessionTrace);
 const { panelOpen: performancePanelOpen } = performance;
 
@@ -1206,6 +1222,7 @@ const {
 const {
   accessMode,
   initialized,
+  mobileMode,
   siteName,
   visitorNumber,
   visitorTotal,
@@ -1219,6 +1236,12 @@ const {
   loadPublicConfig,
   restoreServerTarget,
 } = useWebClientPublicConfig({ serverHost, serverPort, accelerationRelayId, language, t });
+// Fold the server's `mobile` flag into the same profile the voice path reads. This is
+// the one signal the browser cannot supply by itself, and it only exists after the
+// public config loads, so the update has to land in the shared ref (external review I3).
+watch(mobileMode, () => {
+  platformProfile.value = resolvePlatform(readPlatformSignals({ publicConfigMobile: mobileMode.value }));
+});
 const fixedServerName = computed(() => {
   if (siteName.value === PRODUCT_NAME || siteName.value === "WebSpeak") return "VanillaClub";
   return safeSkinServerDisplayName(siteName.value, currentServerTarget()) || "TeamSpeak";
@@ -1228,6 +1251,7 @@ const homeWelcomeText = computed(() => clubLobby.value ? customWelcomeText.value
 const extensionPreferences = ref<InstanceType<typeof ExtensionPreferences> | null>(null);
 const homeHeader = ref<InstanceType<typeof WebClientHeader> | null>(null);
 const workspaceSkinSwitcher = ref<InstanceType<typeof SkinSwitcher> | null>(null);
+const classicSkinSwitcher = ref<InstanceType<typeof SkinSwitcher> | null>(null);
 const mobileSkinSwitcher = ref<InstanceType<typeof SkinSwitcher> | null>(null);
 function openExtensionPreferences(trigger: HTMLElement | null) {
   extensionPreferences.value?.open(trigger);
@@ -1241,6 +1265,8 @@ async function focusActiveSkinSwitcher() {
   await nextTick();
   if (!showVoiceShell.value) {
     homeHeader.value?.focusSkinSwitcher();
+  } else if (activeSkinId.value === BUILTIN_CLASSIC_SKIN_ID && classicSkinSwitcher.value?.focusTrigger()) {
+    return;
   } else if (isMobileViewport.value) {
     selectMobileSection("more");
     await nextTick();
@@ -1252,10 +1278,13 @@ async function focusActiveSkinSwitcher() {
 const publicSkin = usePublicSkin({ activeSkin, appVersion: () => appVersion.value });
 const { activeSkinId, skinReady, skinLoadError, installedSkins, catalogSkins,
   select: onSkinChange, initialize: initializeSkin, switchToBuiltIn, switchToBuiltInAfterLoadError } = publicSkin;
-const headerSkinId = computed(() => hostTheme.value === "dark" ? BUILTIN_DARK_SKIN : BUILTIN_LIGHT_SKIN);
+const headerSkinId = computed(() => activeSkinId.value === BUILTIN_CLASSIC_SKIN_ID
+  ? BUILTIN_CLASSIC_SKIN_ID
+  : hostTheme.value === "dark" ? BUILTIN_DARK_SKIN : BUILTIN_LIGHT_SKIN);
 const skinOptions = computed<SkinOption[]>(() => [
   { value: BUILTIN_LIGHT_SKIN, label: appearanceCopy(language.value).day, icon: "sun" },
   { value: BUILTIN_DARK_SKIN, label: appearanceCopy(language.value).night, icon: "moon" },
+  { value: BUILTIN_CLASSIC_SKIN_ID, label: "Classic", icon: "compass" },
 ]);
 const extensionSkinOptions = computed<SkinOption[]>(() => [
   ...catalogSkins.value.filter(skin => !skin.builtIn).map((skin) => ({
@@ -1312,6 +1341,7 @@ const audioControls = useWebClientAudioControls({
   setOutputVolume,
   setVoxThreshold,
   setNotificationVolume,
+  setNotificationSoundsEnabled,
   setInputDevice,
   setOutputDevice,
   setMicrophoneMuted,
@@ -1329,7 +1359,7 @@ function enableScreenWakeLockForSession(): void {
 }
 function reconnectMobile(): void {
   enableScreenWakeLockForSession();
-  reconnectNow();
+  reconnectNow(inviteToken.value);
 }
 const { toggleMicrophone, stopWhisperTalk } = audioControls;
 const audioDockState = { microphoneMuted, inputVolume, outputVolume, outputMuted, noiseSuppressionMode, accompanimentActive, backgroundCallActive };
@@ -1350,10 +1380,12 @@ const audioSettingsState = {
   outputVolume,
   voxThreshold,
   notificationVolume,
+  notificationSoundsEnabled,
   micLevel,
   microphoneTestActive,
   testAudioUrl,
   testAudioDryUrl,
+  accompanimentWhileHidden,
 };
 
 
@@ -1361,10 +1393,7 @@ function initialServerTarget() {
   const explicit = query.get("server") ?? query.get("target");
   if (explicit?.trim()) return splitTeamSpeakTarget(explicit);
   const host = (query.get("tsHost") ?? location.hostname).trim();
-  const port = (query.get("tsPort") ?? DEFAULT_TEAM_SPEAK_PORT).trim();
-  const target = splitTeamSpeakTarget(host, port || DEFAULT_TEAM_SPEAK_PORT);
-  if (query.has("tsPort")) target.port = port;
-  return target;
+  return splitTeamSpeakTarget(host, query.get("tsPort")?.trim() || undefined);
 }
 
 function persistLanguage() {
@@ -1555,7 +1584,7 @@ function connectQuickServer(server: QuickServer): void {
   if (voiceState.connecting) doDisconnect(false);
   const target = splitTeamSpeakTarget(server.address);
   serverHost.value = target.address;
-  serverPort.value = target.port || DEFAULT_TEAM_SPEAK_PORT;
+  serverPort.value = target.port;
   nickname.value = server.nickname?.trim() || nickname.value.trim();
   channel.value = server.lastChannelHint?.name ?? "";
   serverPassword.value = "";
@@ -1613,15 +1642,15 @@ function openFavoriteServerDialog(): void {
 
 async function submitFavoriteServerDraft(draft: FavoriteServerDraft): Promise<void> {
   if (favoriteDialogBusy.value || serverConfigLoading.value || !identityReady.value || voiceState.connecting || accessMode.value !== "open") return;
-  const port = draft.port || DEFAULT_TEAM_SPEAK_PORT;
+  const port = draft.port;
   if (!draft.address || !draft.nickname || !isValidTeamSpeakPort(port)) {
     showToast(t("quickConnectFailed"));
     return;
   }
 
-  const parsed = splitTeamSpeakTarget(draft.address, port);
+  const parsed = splitTeamSpeakTarget(draft.address, port || undefined);
   serverHost.value = parsed.address;
-  serverPort.value = parsed.port || DEFAULT_TEAM_SPEAK_PORT;
+  serverPort.value = parsed.port;
   nickname.value = draft.nickname;
   channel.value = draft.channel;
   serverPassword.value = "";
@@ -1935,10 +1964,13 @@ const skinPluginWidgets = {
     }, [h("span", { class: "ws-home-identity-provider-label", "data-ws-part": "home.identity-provider.label", "aria-hidden": "true" }, providerLabel)]);
   },
   "app.skin-switcher": () => h(SkinSwitcher, {
+    ref: classicSkinSwitcher,
     modelValue: headerSkinId.value,
     class: "skin-switcher",
     menuLabel: t("skinSelector"),
     options: skinOptions.value,
+    preferencesLabel: activeSkinId.value === BUILTIN_CLASSIC_SKIN_ID ? appearanceCopy(language.value).preferences : undefined,
+    onPreferences: openExtensionPreferences,
     onChange: onSkinChange,
   }),
   "app.language-switcher": () => h(LanguageSwitcher, {
@@ -2159,6 +2191,10 @@ watch(() => pokeNotifications.length, (length, previousLength) => {
 watch(language, (locale) => {
   document.documentElement.lang = locale === "zh" ? "zh-CN" : locale;
 }, { immediate: true });
+watch(() => channelActivity[channelActivity.length - 1], (latest, previous) => {
+  if (!latest || latest === previous) return;
+  playNotification(latest.kind, latest.cause);
+});
 watch(rememberIdentity, (remember) => {
   if (clearingLocalData.value) return;
   localStorage.setItem("webspeak:remember-identity", remember ? "1" : "0");
@@ -2178,6 +2214,7 @@ watch(() => voiceState.connected, (connected) => {
   favoriteSwitchFailed.value = false;
   favoriteSwitchError.value = "";
   playNotification("connected");
+  preloadChannelSounds();
   recordCurrentServer();
 });
 watch(voiceServerInfo, (server) => {

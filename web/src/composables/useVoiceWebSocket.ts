@@ -19,6 +19,10 @@ import { createCallMediaSession } from "../services/call-media-session.js";
 import { createVoiceConnection } from "../voice/connection.js";
 import { createVoiceCommands } from "../voice/commands.js";
 import { createVoiceSessionState } from "../voice/session-state.js";
+import {
+  CHANNEL_SOUND_SLOTS, DEFAULT_CHANNEL_SOUND_MANIFEST, channelSoundSlotFor, channelSoundUrlFor, loadChannelSoundManifest,
+  type ChannelSoundSlot,
+} from "../voice/notification-sounds.js";
 import { applySavedMemberVolumes } from "../voice/member-volume-preferences.js";
 import { createAudioDiagnostics, type AudioPermission, type VoiceAudioStatusSample } from "../voice/audio-diagnostics.js";
 import { createVoiceSessionTrace } from "../voice/session-trace.js";
@@ -29,10 +33,24 @@ import type { VoiceIceServer, VoiceIceTransportPolicy } from "../../../src/share
 import { hasVoiceTurnServer } from "../../../src/shared/voice-ice.js";
 import { createOpusUplink } from "../voice/opus-uplink.js";
 import { requestMediaBeforeAudioResume } from "../services/microphone-start.js";
+import { resolvePlatform, readPlatformSignals, type PlatformProfile } from "../services/platform-profile.js";
+import { evaluateBackgroundHealth, summarizeStats, type MediaCounters } from "../voice/background-health.js";
+import {
+  GATEWAY_FOREGROUND_DEBOUNCE_MS,
+  GATEWAY_HEARTBEAT_INTERVAL_MS,
+  GATEWAY_IDENTITY_MAX_RETRIES,
+  GATEWAY_PROBE_TIMEOUT_MS,
+  GATEWAY_RECONNECT_MAX_ATTEMPTS,
+  classifyGatewayClose,
+  classifyJoinFailure,
+  gatewayReconnectDelayMs,
+  type GatewayCloseAction,
+} from "../voice/gateway-reconnect.js";
 export type { ScreenShareOutputSettings, ScreenShareCaptureStats, ScreenSharePeerStats, ScreenShareWebRtcStats } from "../voice/screen-share.js";
 import { parseServerMessage } from "../../../src/shared/server-messages.js";
 import { decodeVoiceBatch, VOICE_BATCH_TAG } from "../../../src/shared/voice-audio.js";
-import type { ChatMessage } from "../../../src/shared/voice-models.js";
+import { channelSoundDefaultUrl } from "../../../src/shared/channel-sounds.js";
+import type { ChatMessage, ChannelEventCause } from "../../../src/shared/voice-models.js";
 import type { ClientCommandPayloads, ClientCommandType } from "../../../src/shared/client-commands.js";
 export type { ScreenShareStreamDescription as ScreenShareStream, ScreenShareViewerDescription as ScreenShareViewer, ScreenSharePeerSignal as ScreenShareSignal } from "../../../src/shared/screen-share.js";
 export type { ChannelMember, ChannelInfo, ChatMessage, ServerEvent, VoiceAudioBridgeStats } from "../../../src/shared/voice-models.js";
@@ -213,8 +231,21 @@ class CancelledMediaOperation extends Error {
   constructor() { super("媒体操作已取消"); this.name = "AbortError"; }
 }
 
-export function useVoiceWebSocket() {
+export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() => PlatformProfile) }) {
   const sessionTrace = createVoiceSessionTrace();
+  // An explicit injection is kept for tests (see IMPLEMENTATION_CONTRACT §5) and, from
+  // WebClient, for the shared platform profile: the settings UI and the voice path must
+  // agree on desktop vs mobile/shell, while the server's `mobile` flag can only arrive
+  // after this composable exists. An injected accessor therefore has to be read at each
+  // use instead of being frozen here (external review I3). Without an injection the
+  // browser signals decide, resolved once on first use.
+  const injectedPlatform = options?.platform;
+  let browserPlatform: PlatformProfile | null = null;
+  const platform = (): PlatformProfile => {
+    if (typeof injectedPlatform === "function") return injectedPlatform();
+    if (injectedPlatform) return injectedPlatform;
+    return browserPlatform ??= resolvePlatform(readPlatformSignals());
+  };
   const ws = shallowRef<WebSocket | null>(null);
   const serverInfo = shallowRef<VoiceServerInfo | null>(null);
   const state = reactive<VoiceState>({ connected: false, connecting: false, reconnecting: false, reconnectAttempt: 0, reconnectFailed: false, tsClientId: 0, error: "", errorCode: "", microphoneError: "", microphoneErrorCode: "", audioNotice: "", audioNoticeCode: "", webrtcReconnecting: false, channelSwitchedChannelId: "" });
@@ -230,7 +261,7 @@ export function useVoiceWebSocket() {
     },
     onMembersChanged: syncKnownMemberVolumes,
   });
-  const { members, channels, chatMessages, serverEvents, pokeNotifications } = sessionState;
+  const { members, channels, chatMessages, serverEvents, channelActivity, pokeNotifications } = sessionState;
   let chatGeneration = 0;
   const voiceConnection = createVoiceConnection({
     onSocket: socket => { ws.value = socket; sessionTrace.record("gateway.socket", { state: socket ? "connecting" : "closed" }); },
@@ -238,29 +269,91 @@ export function useVoiceWebSocket() {
     onMessage: handleMessage,
     onAudio: handleAudioFrame,
     onClose(event) {
-      sessionTrace.record("gateway.socket.closed", { code: event.code, clean: event.wasClean });
+      const visibility = typeof document !== "undefined" ? document.visibilityState : null;
+      sessionTrace.record("gateway.socket.closed", { code: event.code, clean: event.wasClean, visibility });
+      gatewayAttemptRunning = false;
       releaseSessionResources();
       state.connected = false;
       state.connecting = false;
-      state.reconnecting = false;
       state.tsClientId = 0;
       if (!state.reconnectFailed) sessionState.reset();
+      const action = classifyGatewayClose(event.code, event.reason);
+      // A transport-level drop of a session that was live is restored automatically.
+      // The reconnect attempt keeps state.reconnecting so the existing "connected"
+      // branch still restarts the microphone or WebRTC transport.
+      if (autoReconnectEnabled && sessionEstablished && action !== "terminal") {
+        sessionTrace.record("gateway.close", { action, code: event.code, established: true });
+        scheduleAutoReconnect("socket-close", action);
+        return;
+      }
+      state.reconnecting = false;
+      // A first attempt that never became a live session stays on the join
+      // form; a later foreground event must not turn it into a hidden retry.
+      if (!sessionEstablished) autoReconnectEnabled = false;
       if (event.code !== 1000 && !state.reconnectFailed && !state.errorCode) {
         state.errorCode = closeErrorCode(event.code, event.reason);
         state.error = closeReason(event.code, event.reason);
+      }
+      // A live session that the server ended on purpose (kick, ban, admin
+      // removal) keeps its reason and offers the manual retry button. A first
+      // connection that never settled stays on the join form.
+      if (sessionEstablished) {
+        autoReconnectEnabled = false;
+        state.reconnectFailed = true;
+        if (!state.errorCode) {
+          state.errorCode = closeErrorCode(event.code, event.reason);
+          state.error = closeReason(event.code, event.reason);
+        }
       }
       clearMicrophoneError();
       clearAudioNotice();
     },
     onFailure({ code, detail, cause }) {
       state.connecting = false;
-      state.errorCode = normalizedClientErrorCode(code, "REQUEST_FAILED");
+      gatewayAttemptRunning = false;
+      const failureCode = normalizedClientErrorCode(code, "REQUEST_FAILED");
+      if (autoReconnectEnabled && sessionEstablished) {
+        if (classifyJoinFailure(failureCode) === "retry") {
+          sessionTrace.record("gateway.connection.failed", { code: failureCode, reconnect: true });
+          scheduleAutoReconnect("attempt-failure", "reconnect");
+          return;
+        }
+        // A policy, invite or configuration rejection would be answered the
+        // same way on every retry. Stop the budget here so the banner shows the
+        // real reason instead of "reconnecting" for two minutes, and leave the
+        // manual entry in place.
+        sessionTrace.record("gateway.connection.failed", { code: failureCode, reconnect: false });
+        autoReconnectEnabled = false;
+        failAutoReconnect(failureCode, joinTicketReason(failureCode, detail));
+        return;
+      }
+      state.errorCode = failureCode;
       sessionTrace.record("gateway.connection.failed", { code: state.errorCode });
       state.error = cause instanceof Error ? cause.message : joinTicketReason(state.errorCode, detail);
+      // The initial attempt failed before a live session existed: keep the
+      // join form and require an explicit retry.
+      autoReconnectEnabled = false;
+      cancelAutoReconnect();
     },
   });
   const commands = createVoiceCommands({ socket: () => ws.value, generation: () => voiceConnection.generation });
-  let lastConnection: { target: string; channel: string; nickname: string; serverPassword: string; identity?: string; rememberIdentity: boolean; accelerated: boolean; accelerationRelayId: string } | null = null;
+  let lastConnection: { invited: boolean; target: string; channel: string; nickname: string; serverPassword: string; identity?: string; rememberIdentity: boolean; accelerated: boolean; accelerationRelayId: string } | null = null;
+  // Gateway socket reconnect state. The media layer already releases its
+  // resources on close; these fields only decide whether — and when — the same
+  // session is requested again. Pure memory, never persisted.
+  let autoReconnectEnabled = false;
+  let sessionEstablished = false;
+  let reconnectAttempts = 0;
+  let identityReconnects = 0;
+  let reconnectTimer: number | null = null;
+  // True between the moment a gateway attempt opens its ticket request and the
+  // moment it resolves (connected, close or failure). Kept separate from
+  // state.reconnecting because that flag is shared with TeamSpeak transport
+  // recovery, which has no gateway attempt behind it.
+  let gatewayAttemptRunning = false;
+  let lastGatewayProbeAt = 0;
+  let foregroundProbe = 0;
+  let gatewayHeartbeatTimer: number | null = null;
   const identityMaterial = ref("");
   const storedVolumesByUid = reactive<Record<string, number>>({});
   let microphoneStartPromise: Promise<void> | null = null;
@@ -277,8 +370,23 @@ export function useVoiceWebSocket() {
   const backgroundCallActive = ref(false);
   const backgroundCallInterrupted = ref(false);
   let backgroundInputFailed = false;
+  let callPageHidden = false;
+  let callVisibilityGeneration = 0;
+  // Session-level desktop background health state. Pure memory: never persisted
+  // (IMPLEMENTATION_CONTRACT §1.3, §5).
+  let forceLegacyInput = false;
+  let backgroundBaseline: { rtp: MediaCounters; atMs: number } | null = null;
+  let backgroundStallNoticeShown = false;
+  // Set when a degraded desktop call heals on the foreground sample: the remainder of
+  // that visible cycle must not re-degrade, or the input route would flap processed/raw
+  // inside one foreground period. Cleared on the next hide.
+  let backgroundDegradeSuppressed = false;
+  // Exposed to partition C's settings dialog. Default false = stop sending
+  // accompaniment while the page is hidden on desktop.
+  const accompanimentWhileHidden = ref(false);
   let pendingMicrophoneCapture: AbortController | null = null;
   const accompanimentActive = ref(false);
+  let sendingAccompaniment = false;
   const accompanimentSupported = ref(typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getDisplayMedia));
   const accompanimentErrorCode = ref<AccompanimentErrorCode>("");
   const accompaniment = createAccompaniment({
@@ -287,10 +395,24 @@ export function useVoiceWebSocket() {
     onActive(active) {
       const changed = accompanimentActive.value !== active;
       accompanimentActive.value = active;
-      if (changed && webrtc.active) sendCmd("setAccompanimentActive", { active: active && !backgroundCallActive.value });
+      if (changed || active) syncAccompanimentOutput();
     },
     onError: code => { accompanimentErrorCode.value = code; },
   });
+  function syncAccompanimentOutput(): void {
+    if (!webrtc.active) return;
+    const desktop = platform() === "desktop";
+    const shouldMix = !backgroundCallActive.value && (!desktop || !callPageHidden || accompanimentWhileHidden.value);
+    let active = accompanimentActive.value && shouldMix;
+    if (desktop && accompanimentActive.value) {
+      const applied = accompaniment.setMixing(shouldMix);
+      active = active && applied;
+    }
+    if (active === sendingAccompaniment) return;
+    sendingAccompaniment = active;
+    sendCmd("setAccompanimentActive", { active });
+  }
+
   const screenShare = createScreenShareController({
     isOpen: () => ws.value?.readyState === WebSocket.OPEN,
     send: message => ws.value?.send(JSON.stringify(message)),
@@ -349,6 +471,9 @@ export function useVoiceWebSocket() {
   const outputVolume = ref(1);
   const outputMuted = ref(false);
   const notificationVolume = ref(0.5);
+  // Master switch for non-voice prompts (channel enter/exit, connection, poke, private).
+  // Voice, accompaniment and the microphone self-test never consult it.
+  const notificationSoundsEnabled = ref(true);
   const voxThreshold = ref(0.008);
   let voxAttack = 0;
   let voxRelease = 0;
@@ -406,7 +531,7 @@ export function useVoiceWebSocket() {
     muted: () => microphoneMuted.value,
     inputVolume: () => inputVolume.value,
     accompanimentActive: () => accompanimentActive.value && !backgroundCallActive.value,
-    backgrounded: () => document.visibilityState !== "visible",
+    backgrounded: () => (platform() === "desktop" ? false : document.visibilityState !== "visible"),
     onInputRoute(native) {
       const changed = backgroundCallActive.value !== native;
       backgroundCallActive.value = native;
@@ -414,7 +539,7 @@ export function useVoiceWebSocket() {
       syncCallMediaSession();
       sessionTrace.record("call.input", { native, result: "applied" });
       recordBackgroundCapture("input-route");
-      if (changed && webrtc.active) sendCmd("setAccompanimentActive", { active: accompanimentActive.value && !native });
+      if (changed) syncAccompanimentOutput();
     },
     onInputRouteError() {
       backgroundInputFailed = true;
@@ -572,20 +697,122 @@ export function useVoiceWebSocket() {
       });
     }).catch(() => undefined);
   }
-  function syncAutomaticCallInput(hidden = document.visibilityState !== "visible"): void {
-    if (!state.connected || !backgroundCallAvailable.value || !webrtc.peer) return;
-    if (hidden) { void webrtc.setBackgrounded(true); return; }
-    const peer = webrtc.peer, context = audioCtx, owner = voiceConnection.generation;
-    const restore = () => {
-      if (owner === voiceConnection.generation && webrtc.peer === peer && state.connected
-        && backgroundCallAvailable.value && document.visibilityState === "visible"
-        && context === audioCtx && context?.state === "running") void webrtc.setBackgrounded(false);
-    };
-    if (context?.state === "running") restore();
-    else if (context && context.state !== "closed") {
-      void webrtc.setBackgrounded(true);
-      try { void context.resume().then(restore).catch(() => undefined); } catch { /* keep native audio until a later gesture */ }
+  const EMPTY_COUNTERS: MediaCounters = {
+    packetsSent: null, bytesSent: null, totalSamplesDuration: null, totalAudioEnergy: null,
+  };
+
+  async function captureBackgroundBaseline(visibilityGeneration: number): Promise<void> {
+    const peer = webrtc.peer;
+    if (!peer) return;
+    let report: RTCStatsReport;
+    try { report = await peer.getStats(); } catch { return; }
+    if (visibilityGeneration !== callVisibilityGeneration || !state.connected || webrtc.peer !== peer) return;
+    const entries: Record<string, unknown>[] = [];
+    report.forEach(raw => { entries.push(raw as unknown as Record<string, unknown>); });
+    backgroundBaseline = { rtp: summarizeStats(entries), atMs: Date.now() };
+  }
+
+  async function evaluateForegroundHealth(visibilityGeneration: number, allowDegrade = true): Promise<void> {
+    if (platform() !== "desktop") return;
+    const peer = webrtc.peer;
+    if (!peer) return;
+    let report: RTCStatsReport;
+    try { report = await peer.getStats(); } catch { return; }
+    if (visibilityGeneration !== callVisibilityGeneration || callPageHidden || document.visibilityState !== "visible"
+      || platform() !== "desktop" || !state.connected || !backgroundCallAvailable.value || webrtc.peer !== peer) return;
+    const entries: Record<string, unknown>[] = [];
+    report.forEach(raw => { entries.push(raw as unknown as Record<string, unknown>); });
+    const after = summarizeStats(entries);
+    const track = micStream?.getAudioTracks()[0];
+    const wallMs = backgroundBaseline ? Date.now() - backgroundBaseline.atMs : null;
+    const health = evaluateBackgroundHealth({
+      before: backgroundBaseline?.rtp ?? EMPTY_COUNTERS,
+      after,
+      contextState: audioCtx?.state ?? null,
+      trackState: track?.readyState ?? null,
+      trackMuted: track?.muted ?? null,
+      wallMs,
+    });
+    sessionTrace.record("call.health", {
+      reason: health.reason,
+      degrade: health.degrade,
+      networkSuspect: health.networkSuspect,
+      packetsSent: health.delta.packetsSent,
+      bytesSent: health.delta.bytesSent,
+      samplesDuration: health.delta.totalSamplesDuration,
+      audioEnergy: health.delta.totalAudioEnergy,
+      wallMs: health.wallMs,
+      contextState: audioCtx?.state ?? null,
+    });
+    if (health.degrade) {
+      // Degrade only on the first stall of a visible cycle. The sender switches to the
+      // raw microphone right now, so the notice below ("已切回系统原始输入") describes what
+      // already happened instead of waiting for the next hide (external review I1).
+      if (allowDegrade && !backgroundDegradeSuppressed && !forceLegacyInput) {
+        forceLegacyInput = true;
+        void webrtc.setBackgrounded(true);
+        if (!backgroundStallNoticeShown) {
+          backgroundStallNoticeShown = true;
+          setAudioNotice("BACKGROUND_PROCESSING_STALLED", "后台音频处理未运行，已切回系统原始输入");
+        }
+      }
+    } else if (health.reason === "healthy" && forceLegacyInput) {
+      // Contract §5 self-heal, now reachable: a recovered chain returns to the processed
+      // track on the foreground pass instead of staying raw until the call ends. One
+      // healthy sample is enough to clear the override, and the rest of this visible
+      // cycle will not degrade again (external review I2).
+      forceLegacyInput = false;
+      backgroundDegradeSuppressed = true;
+      backgroundStallNoticeShown = false;
+      clearAudioNotice("BACKGROUND_PROCESSING_STALLED");
+      void webrtc.setBackgrounded(false);
     }
+  }
+
+  function syncAutomaticCallInput(hidden = document.visibilityState !== "visible"): void {
+    // Pre-guard: unchanged from the original routing.
+    if (!state.connected || !backgroundCallAvailable.value || !webrtc.peer) return;
+    callPageHidden = hidden;
+    const visibilityGeneration = ++callVisibilityGeneration;
+    const currentPlatform = platform();
+    if (currentPlatform === "desktop") {
+      // Keep outgoing media in sync immediately. Stats may be late or unavailable.
+      syncAccompanimentOutput();
+      if (hidden) {
+        backgroundDegradeSuppressed = false;
+        backgroundBaseline = null;
+        void captureBackgroundBaseline(visibilityGeneration);
+      }
+    }
+    // Mobile/shell or an active legacy override: the original background-input
+    // branch runs verbatim — calls, arguments and timing are untouched.
+    if (currentPlatform !== "desktop" || forceLegacyInput) {
+      if (hidden) {
+        void webrtc.setBackgrounded(true);
+        return;
+      }
+      if (currentPlatform === "desktop" && forceLegacyInput) {
+        // Sample health here instead of trusting context.state alone: the legacy branch
+        // used to skip the foreground check entirely, so a degraded call could never
+        // reach the contract §5 self-heal (external review I2).
+        void evaluateForegroundHealth(visibilityGeneration, false);
+        return;
+      }
+      const peer = webrtc.peer, context = audioCtx, owner = voiceConnection.generation;
+      const restore = () => {
+        if (owner === voiceConnection.generation && webrtc.peer === peer && state.connected
+          && backgroundCallAvailable.value && document.visibilityState === "visible"
+          && context === audioCtx && context?.state === "running") void webrtc.setBackgrounded(false);
+      };
+      if (context?.state === "running") restore();
+      else if (context && context.state !== "closed") {
+        void webrtc.setBackgrounded(true);
+        try { void context.resume().then(restore).catch(() => undefined); } catch { /* keep native audio until a later gesture */ }
+      }
+      return;
+    }
+    // Desktop keeps the processed input while hidden.
+    if (!hidden) void evaluateForegroundHealth(visibilityGeneration);
   }
   const resumeVisibleCall = () => {
     if (!state.connected || !backgroundCallAvailable.value) return;
@@ -597,15 +824,72 @@ export function useVoiceWebSocket() {
       webrtc.resumePlayback();
     }
   };
-  const backgroundPageHide = () => syncAutomaticCallInput(true);
+  const backgroundPageHide = () => {
+    syncAutomaticCallInput(true);
+    // A page can be frozen or discarded without a visibilitychange event. This
+    // best-effort ping is the last chance to tell the gateway the page was
+    // hidden before the socket died.
+    sendGatewayHeartbeat();
+  };
   document.addEventListener("visibilitychange", resumeVisibleCall);
   window.addEventListener("pageshow", resumeVisibleCall);
   window.addEventListener("pagehide", backgroundPageHide);
+
+  // Gateway liveness check on returning to the foreground. It is separate from
+  // resumeVisibleCall because that path intentionally does nothing while the
+  // page believes it is disconnected.
+  const gatewayVisibilityCheck = () => {
+    if (document.visibilityState !== "visible") {
+      foregroundProbe++;
+      lastGatewayProbeAt = 0;
+      // Best effort: tell the gateway the page is hidden so its logs can
+      // distinguish a backgrounded socket from a desktop focus switch.
+      sendGatewayHeartbeat();
+      return;
+    }
+    if (!autoReconnectEnabled || !lastConnection || state.connecting) return;
+    // visibilitychange and pageshow both fire on the same return to the
+    // foreground. A running attempt already owns the socket.
+    if (gatewayAttemptRunning) return;
+    const socket = ws.value;
+    // During TeamSpeak recovery the gateway still owns the live socket and
+    // identity lease. A foreground event must not start a competing ticket.
+    if (!state.connected && socket?.readyState !== WebSocket.OPEN) {
+      if (reconnectTimer !== null) scheduleAutoReconnect("visibility", "reconnect", { immediate: true });
+      else if (sessionEstablished) forceGatewayReconnect("visibility-socket");
+      return;
+    }
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      forceGatewayReconnect("visibility-socket");
+      return;
+    }
+    const now = Date.now();
+    if (now - lastGatewayProbeAt < GATEWAY_FOREGROUND_DEBOUNCE_MS) return;
+    lastGatewayProbeAt = now;
+    const probe = ++foregroundProbe;
+    const generation = voiceConnection.generation;
+    sessionTrace.record("gateway.probe", { state: "sent", visibility: document.visibilityState });
+    void commands.sendAndWait("clientPing", { visibility: document.visibilityState }, GATEWAY_PROBE_TIMEOUT_MS).then(() => {
+      if (generation === voiceConnection.generation && probe === foregroundProbe) sessionTrace.record("gateway.probe", { state: "ok" });
+    }).catch(() => {
+      if (generation !== voiceConnection.generation || probe !== foregroundProbe || !autoReconnectEnabled
+        || document.visibilityState !== "visible" || (!state.connected && !state.reconnecting)) return;
+      sessionTrace.record("gateway.probe", { state: "timeout" });
+      forceGatewayReconnect("probe-timeout");
+    });
+  };
+  document.addEventListener("visibilitychange", gatewayVisibilityCheck);
+  window.addEventListener("pageshow", gatewayVisibilityCheck);
+
   onScopeDispose(() => {
+    cancelAutoReconnect();
+    stopGatewayHeartbeat();
     callMediaSession.dispose();
     document.removeEventListener("visibilitychange", resumeVisibleCall);
     window.removeEventListener("pageshow", resumeVisibleCall);
     window.removeEventListener("pagehide", backgroundPageHide);
+    document.removeEventListener("visibilitychange", gatewayVisibilityCheck);
+    window.removeEventListener("pageshow", gatewayVisibilityCheck);
   });
 
   function webRtcCarriesAudio(): boolean {
@@ -657,8 +941,10 @@ export function useVoiceWebSocket() {
       inputGain: inputVolume.value,
       outputVolume: outputVolume.value,
       notificationVolume: notificationVolume.value,
+      notificationSoundsEnabled: notificationSoundsEnabled.value,
       preferredOutputDeviceId: committedOutputDeviceId,
       volumesByUid: { ...storedVolumesByUid },
+      accompanimentWhileHidden: accompanimentWhileHidden.value,
     });
   }
 
@@ -692,7 +978,14 @@ export function useVoiceWebSocket() {
       committedOutputDeviceId = selectedOutputDeviceId.value;
     }
     if (typeof preferences.notificationVolume === "number") notificationVolume.value = clamp(preferences.notificationVolume, 0, 1);
+    // Absent key (older profiles) means "on": nobody loses their prompts after upgrading.
+    if (typeof preferences.notificationSoundsEnabled === "boolean") {
+      notificationSoundsEnabled.value = preferences.notificationSoundsEnabled;
+    }
     Object.assign(storedVolumesByUid, preferences.volumesByUid ?? {});
+    if (typeof preferences.accompanimentWhileHidden === "boolean") {
+      accompanimentWhileHidden.value = preferences.accompanimentWhileHidden;
+    }
     syncKnownMemberVolumes();
   });
 
@@ -729,6 +1022,7 @@ export function useVoiceWebSocket() {
     const level = effectiveOutputVolume();
     remotePlayback.updateVolumes();
     webrtc.setOutputVolume(level);
+    if (level <= 0) cancelChannelPrompt();
   }
 
   function getAudioCtx(): SinkAudioContext {
@@ -1229,25 +1523,127 @@ export function useVoiceWebSocket() {
     }
   }
 
-  function playNotification(kind: "connected" | "disconnected" | "poke" | "private" | "reconnectFailed"): void {
-    if (notificationVolume.value <= 0 || outputMuted.value || effectiveOutputVolume() <= 0 || typeof window === "undefined") return;
+  type NotificationKind = "connected" | "disconnected" | "poke" | "private" | "reconnectFailed" | "channelEnter" | "channelExit";
+  const channelPromptBuffers = new Map<string, Promise<AudioBuffer | null>>();
+  let channelSoundManifest = DEFAULT_CHANNEL_SOUND_MANIFEST;
+  let channelPromptSource: AudioBufferSourceNode | null = null;
+  let channelPromptGeneration = 0;
+  let channelManifestGeneration = 0;
+
+  // Single door for every non-voice prompt: the master switch, the notification volume and
+  // the output state all have to agree. Voice, accompaniment and the mic self-test do not
+  // come through here.
+  function notificationAudible(): boolean {
+    return notificationSoundsEnabled.value && notificationVolume.value > 0 && !outputMuted.value && effectiveOutputVolume() > 0;
+  }
+
+  function loadChannelPrompt(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
+    let pending = channelPromptBuffers.get(url);
+    if (!pending) {
+      pending = fetch(url)
+        .then(response => {
+          if (!response.ok) throw new Error(`Notification sound ${response.status}`);
+          return response.arrayBuffer();
+        })
+        .then(data => ctx.decodeAudioData(data))
+        .catch(() => null);
+      channelPromptBuffers.set(url, pending);
+    }
+    return pending;
+  }
+
+  function stopChannelPrompt(): void {
+    const source = channelPromptSource;
+    channelPromptSource = null;
+    try { source?.stop(); }
+    catch { /* an ended source cannot be stopped twice */ }
+  }
+
+  function cancelChannelPrompt(): void {
+    channelPromptGeneration++;
+    stopChannelPrompt();
+  }
+
+  /**
+   * Warm the decoders after connecting. The manifest is fetched on every
+   * connection, so an administrator replacement applies without a reload while
+   * an in-flight old fetch can never overwrite the newer manifest.
+   */
+  function preloadChannelSounds(): void {
+    if (typeof window === "undefined") return;
+    // Nothing to warm while prompts are switched off: no manifest, no wav downloads.
+    if (!notificationSoundsEnabled.value) return;
+    const ctx = getAudioCtx();
+    const generation = ++channelManifestGeneration;
+    channelSoundManifest = DEFAULT_CHANNEL_SOUND_MANIFEST;
+    void loadChannelSoundManifest().then(manifest => {
+      if (generation !== channelManifestGeneration) return;
+      channelPromptBuffers.clear();
+      channelSoundManifest = manifest;
+      for (const slot of CHANNEL_SOUND_SLOTS) {
+        void loadChannelPrompt(ctx, channelSoundUrlFor(slot, channelSoundManifest));
+      }
+    });
+  }
+
+  async function loadSlotPrompt(ctx: AudioContext, slot: ChannelSoundSlot): Promise<AudioBuffer | null> {
+    const manifest = channelSoundManifest;
+    const primary = channelSoundUrlFor(slot, manifest);
+    const fallback = channelSoundDefaultUrl(manifest.defaultLanguage, slot);
+    const buffer = await loadChannelPrompt(ctx, primary);
+    return buffer || primary === fallback ? buffer : loadChannelPrompt(ctx, fallback);
+  }
+
+  function playChannelPrompt(kind: "channelEnter" | "channelExit", cause?: ChannelEventCause): void {
+    // Checked before the context and before any load: a client with prompts switched off
+    // must not fetch a buffer it will never play, let alone allocate a source node.
+    if (!notificationSoundsEnabled.value) return;
+    const ctx = getAudioCtx();
+    const slot = channelSoundSlotFor(kind, cause);
+    const generation = ++channelPromptGeneration;
+    void loadSlotPrompt(ctx, slot).then(buffer => {
+      // A newer prompt owns the output; do not let an older decode overtake it.
+      if (generation !== channelPromptGeneration) return;
+      if (!notificationAudible() || ctx.state !== "running") return;
+      if (!buffer) {
+        playNotificationBeep(kind);
+        return;
+      }
+      stopChannelPrompt();
+      const source = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      source.buffer = buffer;
+      gain.gain.value = Math.min(1, notificationVolume.value * effectiveOutputVolume());
+      source.connect(gain);
+      gain.connect(ctx.destination);
+      source.onended = () => { if (channelPromptSource === source) channelPromptSource = null; };
+      channelPromptSource = source;
+      source.start();
+    });
+  }
+
+  function playNotificationBeep(kind: NotificationKind): void {
     try {
       const ctx = getAudioCtx();
       if (ctx.state === "suspended") return;
-      const frequencies: Record<typeof kind, number[]> = {
+      const frequencies: Record<NotificationKind, number[]> = {
         connected: [660, 880],
         disconnected: [440, 330],
         poke: [740, 980],
         private: [600, 760],
         reconnectFailed: [300, 220],
+        channelEnter: [520, 700],
+        channelExit: [700, 520],
       };
+      // Channel traffic is ambient information: keep it below poke/private cues.
+      const gainScale = kind === "channelEnter" || kind === "channelExit" ? 0.09 : 0.12;
       const oscillator = ctx.createOscillator();
       const gain = ctx.createGain();
       const now = ctx.currentTime;
       oscillator.frequency.setValueAtTime(frequencies[kind][0], now);
       oscillator.frequency.setValueAtTime(frequencies[kind][1], now + 0.08);
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, notificationVolume.value * effectiveOutputVolume() * 0.12), now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0001, notificationVolume.value * effectiveOutputVolume() * gainScale), now + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
       oscillator.connect(gain);
       gain.connect(ctx.destination);
@@ -1258,10 +1654,23 @@ export function useVoiceWebSocket() {
     }
   }
 
+  function playNotification(kind: NotificationKind, cause?: ChannelEventCause): void {
+    if (!notificationAudible() || typeof window === "undefined") return;
+    if (kind === "channelEnter" || kind === "channelExit") {
+      playChannelPrompt(kind, cause);
+      return;
+    }
+    playNotificationBeep(kind);
+  }
+
   function connect(target: string, channel: string, nickname: string, serverPassword = "", identity = "", rememberIdentity = false, inviteToken = "", accelerated = false, accelerationRelayId = ""): void {
     disconnect(true);
-    lastConnection = { target, channel, nickname, serverPassword, ...(identity ? { identity } : {}), rememberIdentity, accelerated, accelerationRelayId };
+    lastConnection = { invited: Boolean(inviteToken), target, channel, nickname, serverPassword, ...(identity ? { identity } : {}), rememberIdentity, accelerated, accelerationRelayId };
     identityMaterial.value = identity;
+    autoReconnectEnabled = true;
+    sessionEstablished = false;
+    reconnectAttempts = 0;
+    identityReconnects = 0;
     state.error = "";
     state.errorCode = "";
     // Audio diagnostics belong to the previous session, never to the new one.
@@ -1271,13 +1680,151 @@ export function useVoiceWebSocket() {
     state.reconnecting = false;
     state.reconnectAttempt = 0;
     state.reconnectFailed = false;
+    startSessionAttempt(inviteToken);
+  }
+
+  /** Request the gateway socket for the saved connection. Reconnects never replay the one-shot invite. */
+  function startSessionAttempt(inviteToken = ""): void {
+    const connection = lastConnection;
+    if (!connection) return;
+    const identity = connection.rememberIdentity ? identityMaterial.value || connection.identity || "" : "";
     voiceConnection.start(JSON.stringify({
-      target, nickname, channel, serverPassword,
+      target: connection.target,
+      nickname: connection.nickname,
+      channel: connection.channel,
+      serverPassword: connection.serverPassword,
       ...(inviteToken ? { invite: inviteToken } : {}),
-      ...(accelerated ? { accelerated: true, ...(accelerationRelayId ? { accelerationRelayId } : {}) } : {}),
-      ...(rememberIdentity && identity ? { identity } : {}),
-      ...(rememberIdentity ? { rememberIdentity: true } : {}),
+      ...(connection.accelerated ? { accelerated: true, ...(connection.accelerationRelayId ? { accelerationRelayId: connection.accelerationRelayId } : {}) } : {}),
+      ...(connection.rememberIdentity && identity ? { identity } : {}),
+      ...(connection.rememberIdentity ? { rememberIdentity: true } : {}),
     }), audioPreferencesReady);
+  }
+
+  function cancelAutoReconnect(): void {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    gatewayAttemptRunning = false;
+  }
+
+  /**
+   * Schedule the next gateway attempt. Identity conflicts use a short fixed
+   * retry because the previous lease is usually released moments after an
+   * abnormal close; ordinary transport drops back off exponentially.
+   */
+  function scheduleAutoReconnect(
+    reason: string,
+    action: GatewayCloseAction = "reconnect",
+    options: { immediate?: boolean } = {},
+  ): void {
+    if (!autoReconnectEnabled || !lastConnection) return;
+    // The invitation can point to a different server/channel than the visible
+    // form. Only a deliberate retry may consume another invitation use.
+    if (lastConnection.invited) {
+      failAutoReconnect("GATEWAY_NETWORK_LOST", connectionFailureMessage("GATEWAY_NETWORK_LOST"));
+      return;
+    }
+    if (action === "identity-in-use" && identityReconnects >= GATEWAY_IDENTITY_MAX_RETRIES) {
+      failAutoReconnect("IDENTITY_IN_USE", connectionFailureMessage("IDENTITY_IN_USE"));
+      return;
+    }
+    if (reconnectTimer !== null) {
+      if (!options.immediate) return;
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      runAutoReconnectAttempt(reconnectAttempts, action);
+      return;
+    }
+    if (reconnectAttempts >= GATEWAY_RECONNECT_MAX_ATTEMPTS) {
+      failAutoReconnect("GATEWAY_NETWORK_LOST", connectionFailureMessage("GATEWAY_NETWORK_LOST"));
+      return;
+    }
+    reconnectAttempts += 1;
+    if (action === "identity-in-use") identityReconnects += 1;
+    state.connecting = false;
+    state.reconnecting = true;
+    state.reconnectFailed = false;
+    state.reconnectAttempt = reconnectAttempts;
+    state.error = "";
+    state.errorCode = "";
+    if (options.immediate) {
+      runAutoReconnectAttempt(reconnectAttempts, action);
+      return;
+    }
+    const delay = gatewayReconnectDelayMs(action === "identity-in-use" ? identityReconnects : reconnectAttempts, action);
+    sessionTrace.record("gateway.reconnect", { state: "scheduled", attempt: reconnectAttempts, delayMs: delay, reason });
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      runAutoReconnectAttempt(reconnectAttempts, action);
+    }, delay);
+  }
+
+  function runAutoReconnectAttempt(attempt: number, action: GatewayCloseAction): void {
+    if (!autoReconnectEnabled || !lastConnection || state.connecting) return;
+    state.reconnecting = true;
+    state.connecting = false;
+    state.reconnectAttempt = Math.max(1, attempt);
+    sessionTrace.record("gateway.reconnect", { state: "attempting", attempt: Math.max(1, attempt), action });
+    gatewayAttemptRunning = true;
+    startSessionAttempt();
+  }
+
+  function failAutoReconnect(code: string, message: string): void {
+    autoReconnectEnabled = false;
+    cancelAutoReconnect();
+    state.connecting = false;
+    state.reconnecting = false;
+    state.reconnectFailed = true;
+    state.errorCode = normalizedClientErrorCode(code, "GATEWAY_NETWORK_LOST");
+    state.error = message;
+    sessionTrace.record("gateway.reconnect", { state: "failed", code: state.errorCode });
+  }
+
+  /** The socket is unusable (closed, or an acknowledged probe timed out): rebuild the same session. */
+  function forceGatewayReconnect(reason: string): void {
+    if (!autoReconnectEnabled || !lastConnection || gatewayAttemptRunning) return;
+    sessionTrace.record("gateway.reconnect", { state: "forced", reason });
+    voiceConnection.stop(() => releaseSessionResources(false));
+    state.connected = false;
+    state.connecting = false;
+    state.tsClientId = 0;
+    sessionState.reset();
+    scheduleAutoReconnect(reason, "reconnect", { immediate: true });
+  }
+
+  function sendGatewayHeartbeat(): void {
+    if (!state.connected) return;
+    const socket = ws.value;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    sendCmd("clientPing", { visibility: typeof document !== "undefined" ? document.visibilityState : "visible" });
+  }
+
+  function stopGatewayHeartbeat(): void {
+    if (gatewayHeartbeatTimer !== null) {
+      window.clearTimeout(gatewayHeartbeatTimer);
+      gatewayHeartbeatTimer = null;
+    }
+  }
+
+  function scheduleNextGatewayHeartbeat(): void {
+    gatewayHeartbeatTimer = window.setTimeout(() => {
+      gatewayHeartbeatTimer = null;
+      if (!state.connected) return;
+      sendGatewayHeartbeat();
+      scheduleNextGatewayHeartbeat();
+    }, GATEWAY_HEARTBEAT_INTERVAL_MS);
+  }
+
+  // Application-level liveness: a control-frame pong can be swallowed by an
+  // intermediary while data frames still pass. This keeps that second signal
+  // present, and its visibility payload tells the server what the page was
+  // doing when the socket later dies. A recursive timeout keeps the timer in
+  // the page's own window timer set, like every other session deadline.
+  function startGatewayHeartbeat(): void {
+    stopGatewayHeartbeat();
+    sendGatewayHeartbeat();
+    scheduleNextGatewayHeartbeat();
   }
 
   function joinTicketReason(code: string, detail?: unknown): string {
@@ -1317,6 +1864,11 @@ export function useVoiceWebSocket() {
   };
 
   function closeErrorCode(code: number, reason = ""): string {
+    const normalizedReason = typeof reason === "string" ? reason.trim() : "";
+    // The gateway closes with 1000 for deliberate server decisions. Their reason
+    // string is the only actionable signal, so map it before the numeric code.
+    if (normalizedReason === "teamSpeak-kicked") return "KICKED";
+    if (normalizedReason === "admin-terminated") return "GATEWAY_SESSION_ENDED";
     const closeCode = normalizedClientErrorCode(reason, "");
     // The gateway repeats the failure code in the close reason. Trust it when the
     // browser can explain that code, otherwise fall back to the numeric close code
@@ -1345,6 +1897,12 @@ export function useVoiceWebSocket() {
   }
 
   function disconnect(preserveConnection = false): void {
+    cancelAutoReconnect();
+    gatewayAttemptRunning = false;
+    autoReconnectEnabled = false;
+    sessionEstablished = false;
+    reconnectAttempts = 0;
+    identityReconnects = 0;
     serverInfo.value = null;
     const keepRememberedIdentity = lastConnection?.rememberIdentity === true;
     if (!preserveConnection) lastConnection = null;
@@ -1366,8 +1924,15 @@ export function useVoiceWebSocket() {
 
   /** All ways a session ends release the same owned media and pending work. */
   function releaseSessionResources(sendScreenStop = false): void {
+    stopGatewayHeartbeat();
+    foregroundProbe++;
+    lastGatewayProbeAt = 0;
     pluginSession.value = "";
     chatGeneration++;
+    channelManifestGeneration++;
+    cancelChannelPrompt();
+    channelPromptBuffers.clear();
+    channelSoundManifest = DEFAULT_CHANNEL_SOUND_MANIFEST;
     inputDeviceGeneration++;
     outputDeviceGeneration++;
     deviceListGeneration++;
@@ -1387,6 +1952,13 @@ export function useVoiceWebSocket() {
     backgroundCallAvailable.value = false;
     backgroundCallActive.value = false;
     backgroundInputFailed = false;
+    forceLegacyInput = false;
+    backgroundBaseline = null;
+    backgroundStallNoticeShown = false;
+    backgroundDegradeSuppressed = false;
+    callPageHidden = false;
+    callVisibilityGeneration++;
+    sendingAccompaniment = false;
     callMediaSession.dispose();
     remotePlayback.clearAll();
     webRtcAvailable = false;
@@ -1425,6 +1997,13 @@ export function useVoiceWebSocket() {
       case "connected":
         sessionTrace.record("teamspeak.session", { state: "connected" });
         const wasReconnecting = state.reconnecting;
+        const restoredAttempt = state.reconnectAttempt;
+        cancelAutoReconnect();
+        gatewayAttemptRunning = false;
+        sessionEstablished = true;
+        reconnectAttempts = 0;
+        identityReconnects = 0;
+        if (wasReconnecting) sessionTrace.record("gateway.reconnect", { state: "restored", attempt: restoredAttempt });
         state.connected = true;
         state.connecting = false;
         state.reconnecting = false;
@@ -1498,6 +2077,7 @@ export function useVoiceWebSocket() {
           void ensureMicrophone().catch((error: unknown) => { setMicrophoneError(error); });
         }
         screenShare.refreshStreams();
+        startGatewayHeartbeat();
         break;
       case "channelSwitched":
         state.channelSwitchedChannelId = typeof msg.channelId === "string" || typeof msg.channelId === "number" ? String(msg.channelId) : "";
@@ -1524,7 +2104,11 @@ export function useVoiceWebSocket() {
         state.connecting = false;
         state.reconnecting = Boolean(msg.recoverable !== false);
         state.reconnectFailed = false;
-        if (!state.reconnecting) state.error = "TeamSpeak 连接已断开";
+        if (!state.reconnecting) {
+          autoReconnectEnabled = false;
+          cancelAutoReconnect();
+          state.error = "TeamSpeak 连接已断开";
+        }
         releaseSessionResources();
         break;
       case "reconnecting":
@@ -1542,6 +2126,8 @@ export function useVoiceWebSocket() {
         state.reconnectFailed = false;
         break;
       case "reconnectFailed":
+        autoReconnectEnabled = false;
+        cancelAutoReconnect();
         sessionTrace.record("teamspeak.reconnect", { state: "failed", code: normalizedClientErrorCode(msg.code) });
         state.connected = false;
         state.connecting = false;
@@ -1558,7 +2144,11 @@ export function useVoiceWebSocket() {
         state.reconnecting = false;
         // This is the first connection attempt, not a failed reconnect. Keep
         // the user on the welcome form instead of showing an empty voice room.
-        state.reconnectFailed = false;
+        // A rejection that ends an already established session is terminal and
+        // keeps the banner plus the manual retry entry.
+        autoReconnectEnabled = false;
+        cancelAutoReconnect();
+        state.reconnectFailed = sessionEstablished;
         state.errorCode = normalizedClientErrorCode(msg.code);
         state.error = connectionFailureMessage(state.errorCode, msg.detail);
         releaseSessionResources();
@@ -1754,9 +2344,9 @@ export function useVoiceWebSocket() {
     whisperActive.value = active === true && whisperTargetIds.size > 0;
   }
 
-  function reconnectNow(): void {
-    if (!lastConnection || state.connecting) return;
-    connect(lastConnection.target, lastConnection.channel, lastConnection.nickname, lastConnection.serverPassword, lastConnection.rememberIdentity ? identityMaterial.value || lastConnection.identity : "", lastConnection.rememberIdentity, "", lastConnection.accelerated, lastConnection.accelerationRelayId);
+  function reconnectNow(inviteToken = ""): void {
+    if (!lastConnection || state.connecting || (lastConnection.invited && !inviteToken)) return;
+    connect(lastConnection.target, lastConnection.channel, lastConnection.nickname, lastConnection.serverPassword, lastConnection.rememberIdentity ? identityMaterial.value || lastConnection.identity : "", lastConnection.rememberIdentity, lastConnection.invited ? inviteToken : "", lastConnection.accelerated, lastConnection.accelerationRelayId);
   }
 
   async function reconnectWebRtc(): Promise<void> {
@@ -1912,8 +2502,31 @@ export function useVoiceWebSocket() {
     void saveAudioPreferences();
   }
 
+  function setAccompanimentWhileHidden(enabled: boolean): void {
+    if (accompanimentWhileHidden.value === enabled) return;
+    accompanimentWhileHidden.value = enabled;
+    if (platform() === "desktop" && callPageHidden) syncAccompanimentOutput();
+    void saveAudioPreferences();
+  }
+
   function setNotificationVolume(volume: number): void {
     notificationVolume.value = clamp(volume, 0, 1);
+    if (notificationVolume.value <= 0) cancelChannelPrompt();
+    void saveAudioPreferences();
+  }
+
+  /**
+   * Master switch for non-voice prompts. The volume is deliberately untouched, so turning
+   * the switch back on restores exactly the level the user had before.
+   */
+  function setNotificationSoundsEnabled(enabled: boolean): void {
+    if (notificationSoundsEnabled.value === enabled) return;
+    notificationSoundsEnabled.value = enabled;
+    if (enabled) preloadChannelSounds();
+    else {
+      channelManifestGeneration++;
+      cancelChannelPrompt();
+    }
     void saveAudioPreferences();
   }
 
@@ -1934,6 +2547,7 @@ export function useVoiceWebSocket() {
     channels,
     chatMessages,
     serverEvents,
+    channelActivity,
     pokeNotifications,
     microphoneMuted,
     backgroundCallAvailable,
@@ -1946,6 +2560,7 @@ export function useVoiceWebSocket() {
     outputVolume,
     outputMuted,
     notificationVolume,
+    notificationSoundsEnabled,
     voxThreshold,
     inputDevices,
     outputDevices,
@@ -1967,6 +2582,8 @@ export function useVoiceWebSocket() {
     accompanimentActive,
     accompanimentSupported,
     accompanimentErrorCode,
+    accompanimentWhileHidden,
+    setAccompanimentWhileHidden,
     setVolume,
     setInputVolume,
     setNoiseSuppressionMode,
@@ -1976,6 +2593,7 @@ export function useVoiceWebSocket() {
     toggleOutputMute,
     setVoxThreshold,
     setNotificationVolume,
+    setNotificationSoundsEnabled,
     prepareInputDevices,
     refreshAudioDevices,
     setInputDevice,
@@ -1983,6 +2601,7 @@ export function useVoiceWebSocket() {
     startMicrophoneTest,
     stopMicrophoneTest,
     playNotification,
+    preloadChannelSounds,
     connect,
     reconnectNow,
     reconnectWebRtc,

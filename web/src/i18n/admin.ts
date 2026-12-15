@@ -1,12 +1,14 @@
 import { adminOrganizationCopy } from "./admin-organization.js";
 import { tsAdminCopy } from "./ts-admin.js";
 import { skinStoreCopy } from "./skin-store.js";
+import { adminSoundsCopy } from "./admin-sounds.js";
 
 export const copy = {
   zh: {
     ...tsAdminCopy.zh,
     ...adminOrganizationCopy.zh,
     ...skinStoreCopy.zh,
+    ...adminSoundsCopy.zh,
     uptimeText: "已运行 {{hours}} 小时 {{minutes}} 分钟",
     ageSeconds: "{{seconds}} 秒",
     ageMinutes: "{{minutes}} 分钟",
@@ -163,8 +165,8 @@ export const copy = {
     serverAddress: "TeamSpeak 服务器地址",
     serverPlaceholder: "IP、域名或服务器别名",
     serverPort: "语音端口",
-    serverPortPlaceholder: "9987",
-    serverHint: "请分别填写服务器地址和语音端口；IPv6 地址可直接填写，不需要方括号。",
+    serverPortPlaceholder: "自动",
+    serverHint: "填写域名时，端口留空可自动查询 SRV。没有记录时使用 9987。也可直接粘贴 voice.example.com:12345。",
     serverPassword: "服务器密码",
     optional: "可选",
     optionalPassword: "无密码则留空",
@@ -387,6 +389,7 @@ export const copy = {
     ...tsAdminCopy.en,
     ...adminOrganizationCopy.en,
   ...skinStoreCopy.en,
+    ...adminSoundsCopy.en,
     uptimeText: "Up {{hours}}h {{minutes}}m",
     ageSeconds: "{{seconds}}s",
     ageMinutes: "{{minutes}}m",
@@ -543,8 +546,8 @@ export const copy = {
     serverAddress: "TeamSpeak server address",
     serverPlaceholder: "IP, hostname or server nickname",
     serverPort: "Voice port",
-    serverPortPlaceholder: "9987",
-    serverHint: "Enter the server address and voice port separately. IPv6 addresses do not need brackets.",
+    serverPortPlaceholder: "Auto",
+    serverHint: "Leave the port blank for SRV discovery with a fallback to 9987. You can also paste a full address such as voice.example.com:12345.",
     serverPassword: "Server password",
     optional: "Optional",
     optionalPassword: "Leave blank when unused",
@@ -771,7 +774,7 @@ export const germanCopy = {
   themeDark: "Dunkles Design",
   switchToLightTheme: "Zum hellen Design wechseln",
   switchToDarkTheme: "Zum dunklen Design wechseln",
-  serverPortPlaceholder: "9987",
+  serverPortPlaceholder: "Auto",
   webrtcLead: "Dieser VanillaSpeak-Gateway stellt Sprache mit geringer Latenz bereit; ein zusätzlicher Server ist nicht erforderlich.",
   webrtcEnabledLead: "Nutzt Echtzeit-Audio, sofern unterstützt; bei Bedarf wird automatisch auf die kompatible Übertragung zurückgegriffen.",
   webrtcPortRangeLead: "Gib den gesamten Bereich in der Host-Firewall und der Sicherheitsgruppe frei.",
@@ -1010,7 +1013,7 @@ export const germanCopy = {
   serverAddress: "TeamSpeak-Serveradresse",
   serverPlaceholder: "IP, Hostname oder Server-Nickname",
   serverPort: "Sprachport",
-  serverHint: "Serveradresse und Sprachport getrennt eingeben. IPv6-Adressen benötigen keine Klammern.",
+  serverHint: "Port für die SRV-Suche leer lassen. Ohne Eintrag gilt 9987. Auch voice.example.com:12345 ist möglich.",
   serverPassword: "Serverpasswort",
   optional: "Optional",
   optionalPassword: "Leer lassen, wenn kein Passwort verwendet wird",
@@ -1144,6 +1147,7 @@ export const germanCopy = {
   ...tsAdminCopy.de,
     ...adminOrganizationCopy.de,
   ...skinStoreCopy.de,
+  ...adminSoundsCopy.de,
 } as const satisfies Record<AdminTranslationKey, string>;
 
 export const russianCopy = {
@@ -1152,7 +1156,7 @@ export const russianCopy = {
   themeDark: "Тёмная тема",
   switchToLightTheme: "Переключить на светлую тему",
   switchToDarkTheme: "Переключить на тёмную тему",
-  serverPortPlaceholder: "9987",
+  serverPortPlaceholder: "Авто",
   webrtcLead: "Голосовую связь с низкой задержкой обеспечивает этот шлюз VanillaSpeak; дополнительный сервер не требуется.",
   webrtcEnabledLead: "Используется передача звука в реальном времени; при ограничениях браузера или сети включается совместимый режим.",
   webrtcPortRangeLead: "Разрешите весь диапазон в брандмауэре сервера и группе безопасности.",
@@ -1240,7 +1244,7 @@ export const russianCopy = {
   passwordHint: "Используйте длинный и уникальный пароль.",
   confirmPassword: "Подтвердите пароль администратора",
   languageSwitch: "中文",
-  serverHint: "Укажите адрес сервера и голосовой порт отдельно. Для IPv6 квадратные скобки не нужны.",
+  serverHint: "Оставьте порт пустым для поиска SRV. Если записи нет, используется 9987. Можно вставить адрес вида voice.example.com:12345.",
   networkReachable: "Сеть доступна (пароль не проверен)",
   networkReachableHint: "Ping выполнен успешно. Проверка в панели не создаёт дополнительный клиент TeamSpeak, поэтому пароль сервера не проверяется.",
   failureReason: "Причина",
@@ -1525,6 +1529,7 @@ export const russianCopy = {
   ...tsAdminCopy.ru,
     ...adminOrganizationCopy.ru,
   ...skinStoreCopy.ru,
+  ...adminSoundsCopy.ru,
 } as const satisfies Record<AdminTranslationKey, string>;
 
 export const japaneseCopy = {
@@ -1533,7 +1538,7 @@ export const japaneseCopy = {
   themeDark: "ダークテーマ",
   switchToLightTheme: "ライトテーマに切り替え",
   switchToDarkTheme: "ダークテーマに切り替え",
-  serverPortPlaceholder: "9987",
+  serverPortPlaceholder: "自動",
   webrtcLead: "この VanillaSpeak ゲートウェイが低遅延の音声通信を提供します。追加のサーバーは不要です。",
   webrtcEnabledLead: "対応環境ではリアルタイム音声を使用し、ブラウザーやネットワークが対応しない場合は互換モードに自動で切り替わります。",
   webrtcPortRangeLead: "ホストのファイアウォールとセキュリティグループで範囲全体を許可してください。",
@@ -1621,7 +1626,7 @@ export const japaneseCopy = {
   passwordHint: "長く、他で使っていないパスワードを設定してください。",
   confirmPassword: "管理者パスワードの確認",
   languageSwitch: "中文",
-  serverHint: "サーバーアドレスと音声ポートを別々に入力してください。IPv6 アドレスに角括弧は不要です。",
+  serverHint: "ポートを空欄にすると SRV を検索し、レコードがなければ 9987 を使います。voice.example.com:12345 の形式でも入力できます。",
   networkReachable: "ネットワーク到達可能（パスワード未確認）",
   networkReachableHint: "Ping に成功しました。管理画面のテストでは追加の TeamSpeak クライアントを作成しないため、サーバーパスワードは確認されません。",
   failureReason: "理由",
@@ -1906,6 +1911,7 @@ export const japaneseCopy = {
   ...tsAdminCopy.ja,
     ...adminOrganizationCopy.ja,
   ...skinStoreCopy.ja,
+  ...adminSoundsCopy.ja,
 } as const satisfies Record<AdminTranslationKey, string>;
 
 export type AdminTranslationKey = keyof typeof copy.zh;

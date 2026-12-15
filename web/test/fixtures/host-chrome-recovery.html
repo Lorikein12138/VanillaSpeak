@@ -266,6 +266,15 @@ async function runRecovery() {
   await nextTick();
   await nextTick();
   const consent = JSON.parse(localStorage.getItem("webspeak:instance-authorization:v2"));
+  const closedAfterRevocation = !popover.matches(":popover-open");
+
+  setHostChromeActiveSkin("community.ts3-classic-console");
+  themeTrigger.style.visibility = "hidden";
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  const classicWithoutConsent = {
+    open: popover.matches(":popover-open"),
+    actions: [...popover.querySelectorAll("button")].map(button => button.dataset.wsRecoveryAction),
+  };
   output.textContent = JSON.stringify({
     results,
     preferences: {
@@ -274,7 +283,8 @@ async function runRecovery() {
     },
     failureBanner: { bannerInteractive, bannerNightSurface, buttonHeight: rect.height, bannerResetCount, bannerDismissed },
     authorizationDisabled: consent.schemaVersion === 2 && consent.allowed === false,
-    closedAfterRevocation: !popover.matches(":popover-open"),
+    closedAfterRevocation,
+    classicWithoutConsent,
     popoverFallback,
     keyboardRecovery: { ...keyboardRecovery, closedByEscape },
   });

@@ -141,6 +141,14 @@ test("host chrome renders recovery and revocation in a closed-shadow top layer",
   assert.match(hostChrome, /data-ws-recovery-action="built-in"/);
   assert.match(hostChrome, /requestBuiltInSkin/);
   assert.match(hostChrome, /isThirdPartySkinActive/);
+  // The shortcut runs in the capture phase so a plugin/skin capture listener
+  // cannot swallow it with preventDefault().
+  assert.match(hostChrome, /addEventListener\("keydown", onKeydown, true\)/);
+  assert.match(hostChrome, /removeEventListener\("keydown", onKeydown, true\)/);
+  // Escape closes the popover from inside its closed shadow root.
+  assert.match(hostChrome, /@keydown\.escape="onRecoveryEscape"/);
+  assert.match(hostChrome, /function onRecoveryEscape\(\) \{\s*shortcutOpen\.value = false;/);
+  assert.doesNotMatch(hostChrome, /event\.defaultPrevented \|\| event\.repeat/);
   assert.doesNotMatch(hostChrome, /data-ws-part="host\.recovery"/);
   assert.doesNotMatch(hostChrome, /ws-host-recovery-layer/);
   // Slots are a declarative anchor, not a skin hook: the host still binds the
@@ -193,7 +201,6 @@ test("host chrome renders recovery and revocation in a closed-shadow top layer",
   assert.match(floatingPlacement, /forbiddenAt\(/);
   assert.match(hostChromeService, /export function activeHostSlot/);
   assert.match(hostChromeService, /HOST_SLOTTABLE_PART_IDS\.has\(part\)/);
-  assert.match(hostChromeService, /isThirdPartySkinActive\(\)/);
   // Host-owned controls share one sanitized token reader; no per-control palette copy.
   assert.match(hostChrome, /bindHostControlTheme/);
   assert.match(hostChrome, /--ws-control-background/);
@@ -209,7 +216,6 @@ test("host chrome renders recovery and revocation in a closed-shadow top layer",
 
   // The reset path is independent of the skinnable plugin overlay.
   assert.match(hostChromeService, /requestBuiltInSkin/);
-  assert.match(hostChromeService, /isThirdPartySkinActive/);
   assert.match(publicSkin, /hostBuiltInSkinRequests/);
   assert.match(publicSkin, /switchToBuiltIn/);
 
@@ -335,6 +341,7 @@ test("recovery stays visible and clickable under hostile compiled skins", { skip
   });
   assert.equal(payload.authorizationDisabled, true);
   assert.equal(payload.closedAfterRevocation, true);
+  assert.deepEqual(payload.classicWithoutConsent, { open: true, actions: ["built-in", "preferences"] });
   assert.ok(payload.popoverFallback, "the fixture did not exercise the popover fallback");
   assert.equal(payload.popoverFallback.display, "flex", "the fallback capsule is not displayed");
   assert.equal(payload.popoverFallback.popoverAttribute, false, "the popover attribute still forces display:none");

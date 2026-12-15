@@ -188,7 +188,10 @@ export class TsAdminService {
     };
     let target: { host: string; port: number } | undefined;
     if (!settings.serverId || settings.transport !== "web" && !settings.queryHost) {
-      try { target = await resolveTeamSpeakTarget(policy.target); } catch { fail("TS_ADMIN_TARGET_UNAVAILABLE"); }
+      try {
+        // Keep Query bound to the configured virtual server when voice DNS changes.
+        target = await resolveTeamSpeakTarget(policy.target);
+      } catch { fail("TS_ADMIN_TARGET_UNAVAILABLE"); }
     }
     const lifetime = new AbortController();
     let transport: QueryClientOptions["transport"];

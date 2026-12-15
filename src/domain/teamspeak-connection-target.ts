@@ -1,6 +1,7 @@
 import {
   InvalidTeamSpeakTargetError,
   formatTeamSpeakTarget,
+  parseDiscoverableTeamSpeakTarget,
   parseTeamSpeakTarget,
   parseTeamSpeakPort,
   type TeamSpeakTarget,
@@ -41,14 +42,14 @@ export function parseTeamSpeakConnectionTarget(value: string): TeamSpeakConnecti
   const host = (separator >= 0 ? input.slice(0, separator) : input).trim();
   const port = separator >= 0 ? parseTeamSpeakPort(input.slice(separator + 1)) : undefined;
   if (host.toLowerCase() === "localhost" || /^[a-z0-9._-]+\.[a-z0-9._-]*$/i.test(host)) {
-    return { kind: "address", target: parseTeamSpeakTarget(input) };
+    return { kind: "address", target: parseDiscoverableTeamSpeakTarget(input) };
   }
   if (/[\/\\?#@\[\]:]/.test(host)) throw new InvalidTeamSpeakTargetError();
   return nicknameTarget(host, port);
 }
 
 export function formatTeamSpeakConnectionTarget(target: TeamSpeakConnectionTarget): string {
-  if (target.kind === "address") return formatTeamSpeakTarget(target.target);
+  if (target.kind === "address") return target.target.autoPort ? target.target.host : formatTeamSpeakTarget(target.target);
   // A lookup URL preserves names that could otherwise be mistaken for a host or port.
   if (target.lookupOnly || /[.\/\\?#@\[\]:]/.test(target.name) || target.name.toLowerCase() === "localhost") {
     const url = createTeamSpeakNicknameLookup(target.name);

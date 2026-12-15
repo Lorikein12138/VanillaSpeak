@@ -1,4 +1,4 @@
-import { RETIRED_KAAK_ID } from "../../../src/shared/skin-catalog.js";
+import { BUILTIN_CLASSIC_SKIN_ID, RETIRED_KAAK_ID } from "../../../src/shared/skin-catalog.js";
 import { isAppVersionCompatible } from "../../../src/shared/skin-store.js";
 import { getInstalledSkin, saveInstalledSkin } from "./local-persistence.js";
 import { APP_VERSION } from "./app-version.js";
@@ -65,7 +65,8 @@ async function prepareAndActivate(id: string, expectedVersion: string | undefine
     storeSkinId(id);
     return null;
   }
-  let skin = await operation.wait(getInstalledSkin(id));
+  const bundled = id === BUILTIN_CLASSIC_SKIN_ID;
+  let skin = bundled ? null : await operation.wait(getInstalledSkin(id));
   if (isInstanceSkinDisabled(id) || (!isPublicSkinEnabled(id) && skin?.source !== "local")) {
     if (typeof localStorage !== "undefined") localStorage.removeItem("webspeak:skin-choice");
     return fallBackToBuiltin();
@@ -74,7 +75,7 @@ async function prepareAndActivate(id: string, expectedVersion: string | undefine
   if (id === RETIRED_KAAK_ID && !skin?.source) skin = null;
   if (!skin || (expectedVersion && skin.version !== expectedVersion)) {
     try {
-      const packageUrl = `/api/skins/${encodeURIComponent(id)}/package`;
+      const packageUrl = bundled ? "/skins/ts3-classic-console.wskin" : `/api/skins/${encodeURIComponent(id)}/package`;
       const response = await operation.wait(fetch(packageUrl, { cache: "no-cache", signal: operation.signal }));
       if (!response.ok) throw new Error("Skin package is no longer available.");
       const archive = await operation.wait(response.blob());
@@ -84,7 +85,7 @@ async function prepareAndActivate(id: string, expectedVersion: string | undefine
       if (downloaded.id !== id) throw new Error("Skin package ID does not match its catalog entry.");
       if (expectedVersion && downloaded.version !== expectedVersion) throw new Error("Skin package version does not match its catalog entry.");
       skin = { ...downloaded, source: "instance" };
-      await operation.wait(saveInstalledSkin(skin, operation.signal).catch(() => undefined));
+      if (!bundled) await operation.wait(saveInstalledSkin(skin, operation.signal).catch(() => undefined));
     } catch {
       operation.check();
       if (!skin || (expectedVersion && skin.version !== expectedVersion)) return fallBackToBuiltin();

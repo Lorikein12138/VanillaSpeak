@@ -26,6 +26,8 @@ const eventLabels: Record<string, AdminTranslationKey> = {
   ADMIN_SESSION_TERMINATED: "sessionTerminatedEvent",
   ADMIN_SKIN_INSTALLED: "skinInstalledEvent", ADMIN_SKIN_REMOVED: "skinRemovedEvent",
   ADMIN_SKIN_ENABLED: "skinEnabledEvent", ADMIN_SKIN_DISABLED: "skinDisabledEvent",
+  ADMIN_CHANNEL_SOUND_UPDATED: "channelSoundUpdatedEvent", ADMIN_CHANNEL_SOUND_RESET: "channelSoundResetEvent",
+  ADMIN_CHANNEL_SOUND_LANGUAGE_UPDATED: "channelSoundLanguageUpdatedEvent",
   INVITE_CREATED: "inviteCreatedEvent", INVITE_REVOKED: "inviteRevokedEvent", INVITE_CONSUMED: "inviteConsumedEvent",
   TS_ADMIN_SETTINGS_UPDATED: "tsAdminSaved",
   TS_ADMIN_OVERVIEW_READ: "tsAdminReadEvent",
@@ -57,6 +59,10 @@ const errorLabels: Record<string, AdminTranslationKey> = {
   TS_ADMIN_CLIENT_CHANGED: "tsAdminClientChanged", TS_ADMIN_CONFIG_CHANGED: "tsAdminConfigChanged", TS_ADMIN_PARTIAL_SUCCESS: "tsAdminPartialError",
   TS_ADMIN_RATE_LIMITED: "tsAdminRateError", TS_ADMIN_TLS_FAILED: "tsAdminTlsError",
   TS_ADMIN_READ_FAILED: "tsAdminReadError", TS_ADMIN_TIMEOUT: "tsAdminTimeoutError",
+  SOUND_SLOT_INVALID: "soundsSlotInvalid", SOUND_LANGUAGE_INVALID: "soundsLanguageInvalid",
+  SOUND_EMPTY: "soundsEmptyFile", SOUND_TOO_LARGE: "soundsTooLarge",
+  SOUND_TYPE_UNSUPPORTED: "soundsUnsupported", SOUND_TOO_LONG: "soundsTooLong",
+  SOUND_STORAGE_UNAVAILABLE: "soundsStorageUnavailable", SOUND_NOT_FOUND: "soundsNotFound",
 };
 const connectionErrors: Record<string, AdminTranslationKey> = {
   PASSWORD_REQUIRED: "serverPasswordRequiredError", SERVER_PASSWORD_REQUIRED: "serverPasswordRequiredError",

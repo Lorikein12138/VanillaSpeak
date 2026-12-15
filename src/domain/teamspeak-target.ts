@@ -3,6 +3,13 @@ export const DEFAULT_TEAM_SPEAK_PORT = 9987;
 export interface TeamSpeakTarget {
   host: string;
   port: number;
+  /** A DNS name submitted without a port. The numeric port is the fallback only. */
+  autoPort?: true;
+}
+
+/** Only dotted DNS names use TeamSpeak SRV discovery. */
+export function isTeamSpeakDnsHost(host: string): boolean {
+  return host.includes(".") && !host.includes(":") && !/^[\d.]+$/.test(host);
 }
 
 export class InvalidTeamSpeakTargetError extends Error {
@@ -44,6 +51,12 @@ export function parseTeamSpeakTarget(value: string, fallbackPort = DEFAULT_TEAM_
     throw new InvalidTeamSpeakTargetError("IPv6 addresses must use bracket notation");
   }
   return createTarget(input.slice(0, colon), input.slice(colon + 1));
+}
+
+export function parseDiscoverableTeamSpeakTarget(value: string): TeamSpeakTarget {
+  const target = parseTeamSpeakTarget(value);
+  if (isTeamSpeakDnsHost(target.host) && !/[\[\]:#]/.test(value)) target.autoPort = true;
+  return target;
 }
 
 /** Parse the legacy split host/port fields while accepting a bracketed IPv6 host. */

@@ -1,7 +1,7 @@
 import { PRODUCT_NAME } from "../../../src/shared/product.js";
 import { DEFAULT_WELCOME_TEXTS } from "../../../src/site-copy.js";
 import { computed, onScopeDispose, reactive, ref, type Ref } from "vue";
-import { DEFAULT_TEAM_SPEAK_PORT, splitTeamSpeakTarget } from "../services/teamspeak-target.js";
+import { splitTeamSpeakTarget } from "../services/teamspeak-target.js";
 import { APP_VERSION } from "../services/app-version.js";
 import { setInstanceHiddenParts } from "../services/host-chrome.js";
 import type { Language } from "../i18n/web-client.js";
@@ -122,7 +122,7 @@ export function useWebClientPublicConfig({
         ? splitTeamSpeakTarget(config.target)
         : undefined;
       defaultTarget = openTargetPrefillBlocked.value
-        ? { address: "", port: DEFAULT_TEAM_SPEAK_PORT }
+        ? { address: "", port: "" }
         : configuredTarget ?? initialTarget;
       if (openTargetPrefillBlocked.value || configuredTarget) restoreServerTarget();
     } catch {
