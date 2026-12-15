@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rmdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -62,11 +62,39 @@ test("uploads, reads, replaces and resets a prompt", async () => {
     const replaced = await store.save("channel-enter", mp3, "replacement.mp3");
     assert.equal(replaced.mime, "audio/mpeg");
     assert.equal((await store.read("channel-enter"))?.mime, "audio/mpeg");
-    await assert.rejects(readFile(path.join(dir, "channel-enter.wav")), /ENOENT/);
+    assert.equal((await readdir(dir)).some(file => file.endsWith(".wav")), false);
 
     assert.equal(await store.remove("channel-enter"), true);
     assert.equal((await store.info("channel-enter")).custom, false);
     assert.equal(await store.read("channel-enter"), null);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("a failed metadata replacement keeps the previous WAV and supports legacy files", async () => {
+  const dir = await directory();
+  try {
+    const store = new ChannelSoundStore(dir);
+    const original = wav(0.5);
+    const metadataPath = path.join(dir, "channel-enter.json");
+    const backupPath = path.join(dir, "channel-enter.json.backup");
+    await store.save("channel-enter", original);
+    const metadata = JSON.parse(await readFile(metadataPath, "utf8")) as { file: string };
+    await rename(path.join(dir, metadata.file), path.join(dir, "channel-enter.wav"));
+    metadata.file = "channel-enter.wav";
+    await writeFile(metadataPath, JSON.stringify(metadata));
+    assert.deepEqual((await store.read("channel-enter"))?.bytes, original);
+
+    await rename(metadataPath, backupPath);
+    await mkdir(metadataPath);
+    await assert.rejects(store.save("channel-enter", wav(1)), { code: "SOUND_STORAGE_UNAVAILABLE" });
+    await rmdir(metadataPath);
+    await rename(backupPath, metadataPath);
+    assert.deepEqual((await store.read("channel-enter"))?.bytes, original);
+    assert.deepEqual((await readdir(dir)).sort(), ["channel-enter.json", "channel-enter.wav"]);
+    const replacement = wav(1);
+    await store.save("channel-enter", replacement);
+    assert.deepEqual((await store.read("channel-enter"))?.bytes, replacement);
+    await assert.rejects(readFile(path.join(dir, "channel-enter.wav")), { code: "ENOENT" });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

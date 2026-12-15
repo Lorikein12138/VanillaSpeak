@@ -1251,6 +1251,7 @@ const homeWelcomeText = computed(() => clubLobby.value ? customWelcomeText.value
 const extensionPreferences = ref<InstanceType<typeof ExtensionPreferences> | null>(null);
 const homeHeader = ref<InstanceType<typeof WebClientHeader> | null>(null);
 const workspaceSkinSwitcher = ref<InstanceType<typeof SkinSwitcher> | null>(null);
+const classicSkinSwitcher = ref<InstanceType<typeof SkinSwitcher> | null>(null);
 const mobileSkinSwitcher = ref<InstanceType<typeof SkinSwitcher> | null>(null);
 function openExtensionPreferences(trigger: HTMLElement | null) {
   extensionPreferences.value?.open(trigger);
@@ -1264,6 +1265,8 @@ async function focusActiveSkinSwitcher() {
   await nextTick();
   if (!showVoiceShell.value) {
     homeHeader.value?.focusSkinSwitcher();
+  } else if (activeSkinId.value === BUILTIN_CLASSIC_SKIN_ID && classicSkinSwitcher.value?.focusTrigger()) {
+    return;
   } else if (isMobileViewport.value) {
     selectMobileSection("more");
     await nextTick();
@@ -1961,6 +1964,7 @@ const skinPluginWidgets = {
     }, [h("span", { class: "ws-home-identity-provider-label", "data-ws-part": "home.identity-provider.label", "aria-hidden": "true" }, providerLabel)]);
   },
   "app.skin-switcher": () => h(SkinSwitcher, {
+    ref: classicSkinSwitcher,
     modelValue: headerSkinId.value,
     class: "skin-switcher",
     menuLabel: t("skinSelector"),

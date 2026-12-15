@@ -35,20 +35,25 @@ export function usePublicSkin(options: PublicSkinOptions = {}) {
   const installedSkins = ref<InstalledSkin[]>([]);
   const catalogSkins = ref<SkinCatalogEntry[]>([...BUILTIN_SKIN_CATALOG]);
   let current: ReturnType<typeof createSkinOperation> | undefined;
+  let pendingSkinId: string | null = null;
   let disposed = false;
 
   const owns = (operation: ReturnType<typeof createSkinOperation>) => !disposed && current === operation;
-  function cancel() { current?.cancel(); current = undefined; }
+  function cancel() {
+    current?.cancel();
+    current = undefined;
+    pendingSkinId = null;
+  }
   function begin(timeoutMs = options.timeoutMs) {
     cancel();
     return current = createSkinOperation({ timeoutMs });
   }
-  function showBuiltIn(theme = hostTheme.value) {
+  function showBuiltIn(theme = hostTheme.value, remember = true) {
     clearCustomSkinStyle();
     activeSkin.value = null;
     activeSkinId.value = builtInId(theme);
     applyTheme(theme);
-    storeSkinId(activeSkinId.value);
+    if (remember) storeSkinId(activeSkinId.value);
   }
 
   onScopeDispose(() => { disposed = true; cancel(); clearCustomSkinStyle(); setHostChromeActiveSkin(undefined); });
@@ -81,14 +86,15 @@ export function usePublicSkin(options: PublicSkinOptions = {}) {
 
   async function initialize() {
     if (disposed) return;
+    const previousSkin = read("webspeak:active-skin");
     const operation = begin();
-    let choice: string | null = null;
+    let choice: string | null = previousSkin === BUILTIN_CLASSIC_SKIN_ID ? previousSkin : null;
+    pendingSkinId = choice;
     try {
       const legacyChoice = read("webspeak:skin-choice");
       if (legacyChoice && !OFFICIAL_SKIN_IDS.has(legacyChoice)) {
         try { localStorage.removeItem("webspeak:skin-choice"); } catch { /* Optional storage. */ }
       }
-      const previousSkin = read("webspeak:active-skin");
       if (previousSkin === RETIRED_KAAK_ID) storeSkinId(builtInId());
       const [preferences, available, installed] = await operation.wait(Promise.all([
         loadLocalPreferences(), listPublicSkins({ signal: operation.signal }),
@@ -104,15 +110,17 @@ export function usePublicSkin(options: PublicSkinOptions = {}) {
         void saveLocalPreferences({ schemaVersion: 1, theme: migrated }, operation.signal).catch(() => undefined);
       }
       if (activeSkinId.value === BUILTIN_CLASSIC_SKIN_ID) return;
-      showBuiltIn(preference ?? migrated ?? themeForId(defaultId));
-      choice = thirdPartyAllowed.value ? read(customChoiceKey) : null;
-      if (!choice && (previousSkin === BUILTIN_CLASSIC_SKIN_ID || (!preference && !migrated && defaultId === BUILTIN_CLASSIC_SKIN_ID))) {
-        choice = BUILTIN_CLASSIC_SKIN_ID;
-      }
+      choice ??= thirdPartyAllowed.value ? read(customChoiceKey) : null;
+      if (!choice && !preference && !migrated && defaultId === BUILTIN_CLASSIC_SKIN_ID) choice = BUILTIN_CLASSIC_SKIN_ID;
+      pendingSkinId = choice;
+      showBuiltIn(preference ?? migrated ?? themeForId(defaultId), choice !== BUILTIN_CLASSIC_SKIN_ID);
       if (choice) await applyCustom(choice, operation);
     } catch (error) {
       if (choice) recover(operation, choice, error);
-    } finally { operation.finish(); }
+    } finally {
+      if (owns(operation)) pendingSkinId = null;
+      operation.finish();
+    }
   }
 
   async function select(id: string) {
@@ -128,10 +136,18 @@ export function usePublicSkin(options: PublicSkinOptions = {}) {
         void saveLocalPreferences({ schemaVersion: 1, theme, skinId: id }, operation.signal).catch(() => undefined);
       } else {
         if (!canUseSkin(id)) return;
+        pendingSkinId = id;
+        if (id === BUILTIN_CLASSIC_SKIN_ID) {
+          storeChoice();
+          storeSkinId(id);
+        }
         await applyCustom(id, operation);
       }
     } catch (error) { recover(operation, id, error); }
-    finally { operation.finish(); }
+    finally {
+      if (owns(operation)) pendingSkinId = null;
+      operation.finish();
+    }
   }
 
   async function importLocal(file: File) {
@@ -162,10 +178,21 @@ export function usePublicSkin(options: PublicSkinOptions = {}) {
 
   watch(thirdPartyAllowed, allowed => {
     if (disposed) return;
-    if (allowed) { void initialize(); return; }
-    cancel();
+    if (allowed) {
+      const operation = current;
+      if (operation && pendingSkinId === BUILTIN_CLASSIC_SKIN_ID) {
+        void listInstalledSkins().then(skins => {
+          if (owns(operation) && thirdPartyAllowed.value) installedSkins.value = skins;
+        }).catch(() => undefined);
+      } else {
+        void initialize();
+      }
+      return;
+    }
     storeChoice();
     installedSkins.value = [];
+    if (pendingSkinId === BUILTIN_CLASSIC_SKIN_ID) return;
+    cancel();
     if (OFFICIAL_SKIN_IDS.has(activeSkinId.value)) return;
     skinLoadError.value = null;
     showBuiltIn();

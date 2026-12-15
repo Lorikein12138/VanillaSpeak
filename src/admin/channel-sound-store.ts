@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   CHANNEL_SOUND_MAX_BYTES,
@@ -65,7 +65,7 @@ const AUDIO_FORMATS: readonly AudioFormat[] = [
 ];
 const EXTENSIONS = new Set(AUDIO_FORMATS.map(format => format.extension));
 const MIME_BY_EXTENSION = new Map(AUDIO_FORMATS.map(format => [format.extension, format.mime]));
-const AUDIO_FILE = /^(channel-enter|channel-exit|channel-disconnect)\.(wav|mp3|ogg|m4a|flac)$/;
+const AUDIO_FILE = /^(channel-enter|channel-exit|channel-disconnect)(?:\.([a-f0-9]{64})\.[a-f0-9-]{36})?\.(wav|mp3|ogg|m4a|flac)$/;
 const VERSION = /^[a-f0-9]{64}$/;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const CONFIG_FILE = "config.json";
@@ -166,8 +166,10 @@ export class ChannelSoundStore {
       const parsed: unknown = JSON.parse(await readFile(this.metadataPath(slot), "utf8"));
       if (!isRecord(parsed) || parsed.schemaVersion !== 1 || parsed.slot !== slot) return null;
       const file = parsed.file, name = parsed.name, mime = parsed.mime, size = parsed.size, version = parsed.sha256, updatedAt = parsed.updatedAt;
-      if (typeof file !== "string" || !AUDIO_FILE.test(file) || !file.startsWith(`${slot}.`)) return null;
-      const extension = file.slice(slot.length + 1);
+      if (typeof file !== "string") return null;
+      const match = AUDIO_FILE.exec(file);
+      if (!match || match[1] !== slot || (match[2] && match[2] !== version)) return null;
+      const extension = match[3];
       if (typeof mime !== "string" || !EXTENSIONS.has(extension) || mime !== MIME_BY_EXTENSION.get(extension)) return null;
       if (typeof name !== "string" || !name || name.length > 120 || CONTROL.test(name)) return null;
       if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0 || size > CHANNEL_SOUND_MAX_BYTES) return null;
@@ -186,7 +188,7 @@ export class ChannelSoundStore {
         return parsed.defaultLanguage;
       }
     } catch {
-      // Missing or damaged configuration keeps the bundled Chinese default.
+      // Missing or damaged configuration uses the first synthesized pattern.
     }
     return "zh";
   }
@@ -235,15 +237,20 @@ export class ChannelSoundStore {
   /** Returns the verified bytes, or null when the slot uses the bundled default. */
   async read(slot: ChannelSoundSlot): Promise<StoredChannelSound | null> {
     if (!isChannelSoundSlot(slot)) return null;
-    const metadata = await this.metadata(slot);
-    if (!metadata) return null;
-    try {
-      const bytes = await readFile(this.audioPath(metadata.file));
-      if (bytes.byteLength !== metadata.size || sha256(bytes) !== metadata.sha256) return null;
-      return { bytes, mime: metadata.mime, name: metadata.name, version: metadata.sha256 };
-    } catch {
-      return null;
+    let metadata = await this.metadata(slot);
+    for (let attempt = 0; metadata && attempt < 2; attempt += 1) {
+      try {
+        const bytes = await readFile(this.audioPath(metadata.file));
+        if (bytes.byteLength !== metadata.size || sha256(bytes) !== metadata.sha256) return null;
+        return { bytes, mime: metadata.mime, name: metadata.name, version: metadata.sha256 };
+      } catch (error: unknown) {
+        if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") return null;
+        const latest = await this.metadata(slot);
+        if (latest?.file === metadata.file) return null;
+        metadata = latest;
+      }
     }
+    return null;
   }
 
   async save(slot: ChannelSoundSlot, bytes: Buffer, filename?: string): Promise<ChannelSoundInfo> {
@@ -258,9 +265,10 @@ export class ChannelSoundStore {
       if (duration > CHANNEL_SOUND_MAX_SECONDS) return fail("SOUND_TOO_LONG", "The uploaded sound is longer than 10 seconds.");
     }
     return this.mutate(async () => {
-      await mkdir(this.directory, { recursive: true });
-      const file = `${slot}.${format.extension}`;
+      const previous = await this.metadata(slot);
+      const version = sha256(bytes);
       const token = randomUUID();
+      const file = [slot, version, token, format.extension].join(".");
       const temporaryAudio = path.join(this.directory, `.${slot}-${token}.${format.extension}.tmp`);
       const temporaryMetadata = path.join(this.directory, `.${slot}-${token}.json.tmp`);
       const metadata: StoredSoundMetadata = {
@@ -270,21 +278,21 @@ export class ChannelSoundStore {
         name: sanitizeName(filename, `${slot}.${format.extension}`),
         mime: format.mime,
         size: bytes.length,
-        sha256: sha256(bytes),
+        sha256: version,
         updatedAt: new Date().toISOString(),
       };
       try {
+        await mkdir(this.directory, { recursive: true });
         await writeFile(temporaryAudio, bytes, { mode: 0o600 });
         await rename(temporaryAudio, this.audioPath(file));
         await writeFile(temporaryMetadata, JSON.stringify(metadata), { mode: 0o600 });
         await rename(temporaryMetadata, this.metadataPath(slot));
       } catch {
-        await removeIfPresent(temporaryAudio);
-        await removeIfPresent(temporaryMetadata);
+        await Promise.allSettled([removeIfPresent(temporaryAudio), removeIfPresent(temporaryMetadata), removeIfPresent(this.audioPath(file))]);
         fail("SOUND_STORAGE_UNAVAILABLE", "The sound could not be stored.");
       }
-      await this.removeAudioFiles(slot, file);
-      return this.info(slot);
+      if (previous) await removeIfPresent(this.audioPath(previous.file)).catch(() => undefined);
+      return { slot, custom: true, name: metadata.name, mime: metadata.mime, size: metadata.size, updatedAt: metadata.updatedAt, version };
     });
   }
 
@@ -292,28 +300,10 @@ export class ChannelSoundStore {
     if (!isChannelSoundSlot(slot)) fail("SOUND_SLOT_INVALID");
     return this.mutate(async () => {
       const metadata = await this.metadata(slot);
-      let removed = await removeIfPresent(this.metadataPath(slot));
-      if (metadata && await removeIfPresent(this.audioPath(metadata.file))) removed = true;
-      const leftovers = await this.removeAudioFiles(slot, null);
-      return removed || leftovers;
+      const removed = await removeIfPresent(this.metadataPath(slot));
+      if (metadata) await removeIfPresent(this.audioPath(metadata.file)).catch(() => undefined);
+      return removed;
     });
-  }
-
-  /** Drop the previous extension after a replacement (for example wav -> mp3). */
-  private async removeAudioFiles(slot: ChannelSoundSlot, keep: string | null): Promise<boolean> {
-    let removed = false;
-    let entries: string[];
-    try { entries = await readdir(this.directory); }
-    catch { return false; }
-    for (const entry of entries) {
-      if (entry === keep) continue;
-      if (!entry.startsWith(`${slot}.`) && !entry.startsWith(`.${slot}-`)) continue;
-      const suffix = entry.slice(entry.lastIndexOf(".") + 1);
-      const temporary = entry.startsWith(`.${slot}-`) && entry.endsWith(".tmp");
-      if (!temporary && !EXTENSIONS.has(suffix)) continue;
-      if (await removeIfPresent(path.join(this.directory, entry))) removed = true;
-    }
-    return removed;
   }
 }
 

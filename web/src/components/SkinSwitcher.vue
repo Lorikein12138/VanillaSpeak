@@ -56,6 +56,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import { BUILTIN_SKIN_IDS } from "../../../src/shared/skin-catalog.js";
+import { focusHostButton } from "../services/host-chrome.js";
 
 export interface SkinOption {
   value: string;
@@ -105,8 +106,8 @@ function openPreferences() {
   emit("preferences", trigger.value);
 }
 
-function focusTrigger(): void {
-  trigger.value?.focus();
+function focusTrigger(): boolean {
+  return focusHostButton(trigger.value);
 }
 defineExpose({ focusTrigger });
 

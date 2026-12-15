@@ -341,6 +341,7 @@ test("recovery stays visible and clickable under hostile compiled skins", { skip
   });
   assert.equal(payload.authorizationDisabled, true);
   assert.equal(payload.closedAfterRevocation, true);
+  assert.deepEqual(payload.classicWithoutConsent, { open: true, actions: ["built-in", "preferences"] });
   assert.ok(payload.popoverFallback, "the fixture did not exercise the popover fallback");
   assert.equal(payload.popoverFallback.display, "flex", "the fallback capsule is not displayed");
   assert.equal(payload.popoverFallback.popoverAttribute, false, "the popover attribute still forces display:none");

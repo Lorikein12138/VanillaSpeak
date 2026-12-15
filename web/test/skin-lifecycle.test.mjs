@@ -152,6 +152,30 @@ test('an instance default of Classic loads without instance consent', async () =
   assert.equal(elements.has('webspeak-active-custom-skin'), true);
 });
 
+test("Classic preference survives reload and rapid permission toggles while its package is loading", async () => {
+  authorization.setInstanceAuthorization(false);
+  const stalled = deferred();
+  const served = deferred();
+  handler = async url => {
+    if (url === classicUrl) { served.resolve(); return stalled.promise; }
+    return json({ skins: [] });
+  };
+  const first = page({ timeoutMs: 3000 });
+  const pending = first.select("community.ts3-classic-console");
+  await served.promise;
+  authorization.setInstanceAuthorization(true);
+  authorization.setInstanceAuthorization(false);
+  assert.equal(runtime.getStoredSkinId(), "community.ts3-classic-console");
+  scope.stop();
+  scope = effectScope();
+  handler = withClassic(handler);
+  const reloaded = page({ timeoutMs: 3000 });
+  await reloaded.initialize();
+  await pending;
+  assert.equal(reloaded.activeSkinId.value, "community.ts3-classic-console");
+  assert.equal(runtime.getStoredSkinId(), "community.ts3-classic-console");
+});
+
 test("a late custom activation cannot replace a newer built-in choice", async () => {
   const read = deferred(); globalThis.skinStorage.get = () => read.promise;
   const old = runtime.activateSkin("sample.a").catch(error => error);
