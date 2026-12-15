@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
+import { parseDiscoverableTeamSpeakTarget } from "./teamspeak-target.js";
+
+test("gateway address parsing discovers only dotted DNS names without an explicit port", () => {
+  assert.deepEqual(parseDiscoverableTeamSpeakTarget(" Voice.Example.Net "), { host: "voice.example.net", port: 9987, autoPort: true });
+  for (const target of ["voice.example.net:9987", "voice.example.net#9987"]) {
+    assert.deepEqual(parseDiscoverableTeamSpeakTarget(target), { host: "voice.example.net", port: 9987 });
+  }
+  assert.deepEqual(parseDiscoverableTeamSpeakTarget("127.0.0.1"), { host: "127.0.0.1", port: 9987 });
+  assert.deepEqual(parseDiscoverableTeamSpeakTarget("[::1]"), { host: "::1", port: 9987 });
+  assert.deepEqual(parseDiscoverableTeamSpeakTarget("localhost"), { host: "localhost", port: 9987 });
+  assert.deepEqual(parseDiscoverableTeamSpeakTarget("voice-gateway"), { host: "voice-gateway", port: 9987 });
+});
 
 test("protocol identifiers and favorite addresses keep ASCII casing under a Turkish locale", () => {
   const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `

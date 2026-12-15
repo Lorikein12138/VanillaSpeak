@@ -5,7 +5,8 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import { parseIdentity } from "@honeybbq/teamspeak/client";
 import { createLogger } from "../logger.js";
-import { parseTeamSpeakTarget } from "../domain/teamspeak-target.js";
+import { parseDiscoverableTeamSpeakTarget } from "../domain/teamspeak-target.js";
+import { DEFAULT_CHANNEL_SOUND_ROUTE, serveDefaultChannelSound } from "../server/channel-sound-tones.js";
 import { JoinTicketStore } from "../server/join-ticket.js";
 import { JoinRateLimiter } from "../server/join-rate-limit.js";
 import { VoiceBridge } from "../server/voice-bridge.js";
@@ -50,11 +51,12 @@ app.get("/api/skins", (_request, response) => {
   response.setHeader("Cache-Control", "no-cache");
   response.json({ skins: [], defaultSkinId: "builtin.light" });
 });
-// The embedded gateway ships the bundled prompts and has no admin console.
+// The embedded gateway offers the synthesized defaults.
 app.get("/api/channel-sounds", (_request, response) => {
   response.setHeader("Cache-Control", "no-store");
-  response.json({ sounds: {} });
+  response.json({ defaultLanguage: "zh", sounds: {} });
 });
+app.get(DEFAULT_CHANNEL_SOUND_ROUTE, serveDefaultChannelSound);
 app.post("/api/join-ticket", (request, response) => {
   response.setHeader("Cache-Control", "no-store");
   if (!request.is("application/json") || !isSameOrigin(request)) {
@@ -77,7 +79,7 @@ app.post("/api/join-ticket", (request, response) => {
   }
   let target;
   try {
-    target = parseTeamSpeakTarget(typeof body.target === "string" ? body.target : "");
+    target = parseDiscoverableTeamSpeakTarget(typeof body.target === "string" ? body.target : "");
   } catch {
     response.status(400).json({ ok: false, code: "TARGET_NOT_ALLOWED" });
     return;

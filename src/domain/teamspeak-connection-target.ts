@@ -1,7 +1,7 @@
 import {
   InvalidTeamSpeakTargetError,
   formatTeamSpeakTarget,
-  isTeamSpeakDnsHost,
+  parseDiscoverableTeamSpeakTarget,
   parseTeamSpeakTarget,
   parseTeamSpeakPort,
   type TeamSpeakTarget,
@@ -42,9 +42,7 @@ export function parseTeamSpeakConnectionTarget(value: string): TeamSpeakConnecti
   const host = (separator >= 0 ? input.slice(0, separator) : input).trim();
   const port = separator >= 0 ? parseTeamSpeakPort(input.slice(separator + 1)) : undefined;
   if (host.toLowerCase() === "localhost" || /^[a-z0-9._-]+\.[a-z0-9._-]*$/i.test(host)) {
-    const target = parseTeamSpeakTarget(input);
-    if (port === undefined && isTeamSpeakDnsHost(host)) target.autoPort = true;
-    return { kind: "address", target };
+    return { kind: "address", target: parseDiscoverableTeamSpeakTarget(input) };
   }
   if (/[\/\\?#@\[\]:]/.test(host)) throw new InvalidTeamSpeakTargetError();
   return nicknameTarget(host, port);

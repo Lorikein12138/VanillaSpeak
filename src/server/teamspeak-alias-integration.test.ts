@@ -122,14 +122,22 @@ test("settings, tests, invites, and join tickets resolve nicknames through the g
   const discovered = await join({ target: "ts.example.org" });
   assert.deepEqual(discovered.payload?.target, { host: "8.8.8.8", port: 11567 });
   assert.equal(discovered.payload?.serverPassword, "stored-password");
+  assert.deepEqual(discovered.payload?.invitationTarget, discovered.payload?.target);
+  const workspace = service.createWorkspaceInvite({ target: discovered.payload!.invitationTarget!, serverPassword: "", channelId: "42", channelPassword: "" }, 60);
   advertisedPort = 12399;
+  const shared = await join({ invite: workspace.token });
+  assert.equal(shared.status, 201);
+  assert.deepEqual(shared.payload?.target, { host: "8.8.8.8", port: 11567 });
+  assert.equal(shared.payload?.channelId, "42");
   assert.deepEqual((await join({ target: "ts.example.org" })).payload?.target, { host: "8.8.8.8", port: 12399 });
   assert.equal(srv.mock.calls.length, 2);
   assert.equal(srv.mock.calls[0]?.arguments[0], "_ts3._udp.ts.example.org");
 
   service.updateSettings(settings("ts.example.org", "fixed"));
   assert.equal(service.getPublicConfig().target, "ts.example.org");
-  assert.deepEqual((await join({})).payload?.target, { host: "ts.example.org", port: 9987, autoPort: true });
+  const fixedDiscovery = await join({});
+  assert.deepEqual(fixedDiscovery.payload?.target, { host: "ts.example.org", port: 9987, autoPort: true });
+  assert.deepEqual(fixedDiscovery.payload?.invitationTarget, fixedDiscovery.payload?.target);
   const automatic = service.createManagedInvite({ channel: "Lobby", expiresInHours: 1, maxUses: 0 });
   service.updateSettings(settings("ts.example.org:9987", "fixed"));
   assert.equal(service.getPublicConfig().target, "ts.example.org:9987");

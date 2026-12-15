@@ -53,6 +53,12 @@ export function parseTeamSpeakTarget(value: string, fallbackPort = DEFAULT_TEAM_
   return createTarget(input.slice(0, colon), input.slice(colon + 1));
 }
 
+export function parseDiscoverableTeamSpeakTarget(value: string): TeamSpeakTarget {
+  const target = parseTeamSpeakTarget(value);
+  if (isTeamSpeakDnsHost(target.host) && !/[\[\]:#]/.test(value)) target.autoPort = true;
+  return target;
+}
+
 /** Parse the legacy split host/port fields while accepting a bracketed IPv6 host. */
 export function parseTeamSpeakTargetParts(
   hostValue: string,

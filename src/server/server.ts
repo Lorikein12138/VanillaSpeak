@@ -11,16 +11,16 @@ import { resolveTeamSpeakTarget, TeamSpeakAliasLookupError } from "./teamspeak-a
 import { createAdminRouter } from "../admin/admin-router.js";
 import type { AdminService } from "../admin/admin-service.js";
 import { AdminSessionStore } from "../admin/admin-session.js";
-import { isSafeOpenTargetForPrefill, resolveSafeOpenTarget, TeamSpeakTargetResolutionError } from "../security/open-target-policy.js";
+import { isRestrictedAddress, isSafeOpenTargetForPrefill, resolveSafeOpenTarget, TeamSpeakTargetResolutionError } from "../security/open-target-policy.js";
 import { parseIdentity } from "@honeybbq/teamspeak/client";
 import { JoinRateLimiter } from "./join-rate-limit.js";
 import type { ConfiguredAccelerationRelay } from "./acceleration-relay.js";
 import { parseDelegatedVoiceSession, createVoiceGatewayAuthHeaders, type DelegatedVoiceSession } from "./voice-gateway-auth.js";
 import type { SkinRegistry } from "../admin/skin-registry.js";
-import { channelSoundTones } from "./channel-sound-tones.js";
+import { DEFAULT_CHANNEL_SOUND_ROUTE, sendAudioBytes, serveDefaultChannelSound } from "./channel-sound-tones.js";
 import type { ChannelSoundStore } from "../admin/channel-sound-store.js";
 import {
-  CHANNEL_SOUND_SLOTS, channelSoundDefaultUrl, channelSoundSummary, isChannelSoundLanguage, isChannelSoundSlot,
+  CHANNEL_SOUND_SLOTS, channelSoundDefaultUrl, channelSoundSummary, isChannelSoundSlot,
   type ChannelSoundLanguage,
 } from "../shared/channel-sounds.js";
 import { resolveVisitorTotal } from "./visitor-count.js";
@@ -193,17 +193,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     response.json({ defaultLanguage, sounds });
   });
 
-  app.get("/api/channel-sounds/default/v1/:pattern/:file", (request, response) => {
-    const { pattern, file } = request.params;
-    const slot = file.endsWith(".wav") ? file.slice(0, -4) : "";
-    if (!isChannelSoundLanguage(pattern) || !isChannelSoundSlot(slot)) {
-      response.status(404).json({ ok: false, code: "SOUND_SLOT_INVALID" });
-      return;
-    }
-    response.setHeader("Content-Type", "audio/wav");
-    response.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    sendAudioBytes(request, response, channelSoundTones[pattern][slot]);
-  });
+  app.get(DEFAULT_CHANNEL_SOUND_ROUTE, serveDefaultChannelSound);
 
   app.get("/api/channel-sounds/:slot", async (request, response) => {
     const slot = request.params.slot;
@@ -308,7 +298,12 @@ export function createWebServer(options: WebServerOptions): WebServer {
       invitationTarget = { ...target };
       // Open-mode defaults are user targets too; validate the resolved address
       // and pass that exact IP to the voice connection to prevent DNS rebinding.
-      if (!managedInvite && policy.accessMode === "open") target = await resolveSafeOpenTarget(target);
+      if (!managedInvite && policy.accessMode === "open") {
+        target = await resolveSafeOpenTarget(target);
+        // An automatic voice destination can change across SRV lookups. Share
+        // the actual public endpoint so a channel ID stays on the same server.
+        if (invitationTarget.autoPort && !isRestrictedAddress(target.host)) invitationTarget = { ...target };
+      }
     } catch (error) {
       response.status(400).json({ ok: false, code: error instanceof TeamSpeakAliasLookupError || error instanceof TeamSpeakTargetResolutionError ? "HOST_NOT_FOUND" : "TARGET_NOT_ALLOWED" });
       return;
@@ -474,44 +469,4 @@ function isSameOrigin(request: express.Request): boolean {
   } catch {
     return false;
   }
-}
-
-/** Small audio files are served whole unless the player asks for one byte range. */
-function sendAudioBytes(request: express.Request, response: express.Response, bytes: Buffer): void {
-  response.setHeader("X-Content-Type-Options", "nosniff");
-  response.setHeader("Accept-Ranges", "bytes");
-  const range = request.header("range")?.trim();
-  if (!range) {
-    response.setHeader("Content-Length", String(bytes.length));
-    response.send(bytes);
-    return;
-  }
-  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-  if (!match || (!match[1] && !match[2])) {
-    response.status(416).setHeader("Content-Range", `bytes */${bytes.length}`).end();
-    return;
-  }
-  let start: number;
-  let end: number;
-  if (!match[1]) {
-    const suffix = Number(match[2]);
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) {
-      response.status(416).setHeader("Content-Range", `bytes */${bytes.length}`).end();
-      return;
-    }
-    start = Math.max(0, bytes.length - suffix);
-    end = bytes.length - 1;
-  } else {
-    start = Number(match[1]);
-    end = match[2] ? Number(match[2]) : bytes.length - 1;
-  }
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= bytes.length || end < start) {
-    response.status(416).setHeader("Content-Range", `bytes */${bytes.length}`).end();
-    return;
-  }
-  end = Math.min(end, bytes.length - 1);
-  response.status(206);
-  response.setHeader("Content-Range", `bytes ${start}-${end}/${bytes.length}`);
-  response.setHeader("Content-Length", String(end - start + 1));
-  response.end(bytes.subarray(start, end + 1));
 }
