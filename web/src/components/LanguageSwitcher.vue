@@ -21,7 +21,7 @@
       </template>
     </button>
 
-    <div v-if="open" :id="menuId" class="language-dropdown" data-ws-part="language.menu" role="listbox" :aria-label="menuLabel" @click.stop>
+    <div v-if="open" v-fit-switcher :id="menuId" class="language-dropdown" data-ws-part="language.menu" role="listbox" :aria-label="menuLabel" @click.stop>
       <button
         v-for="option in options"
         :key="option.value"
@@ -50,6 +50,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import Icon from "./Icon.vue";
+import { vFitSwitcher } from "../services/switcher-placement.js";
 
 type Language = "zh" | "en" | "de" | "ru" | "ja";
 

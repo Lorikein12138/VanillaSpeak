@@ -22,7 +22,7 @@
       </template>
     </button>
 
-    <div v-if="open" class="skin-dropdown" data-ws-part="skin.menu" @click.stop>
+    <div v-if="open" v-fit-switcher class="skin-dropdown" data-ws-part="skin.menu" @click.stop>
       <div :id="menuId" class="skin-options" role="listbox" :aria-label="menuLabel">
         <button
           v-for="option in options"
@@ -42,6 +42,13 @@
         </button>
       </div>
       <button
+        v-if="libraryLabel"
+        type="button"
+        class="skin-option skin-library"
+        data-ws-part="skin.library"
+        @click="openLibrary"
+      ><Icon name="grid" :size="16" /><span>{{ libraryLabel }}</span></button>
+      <button
         v-if="preferencesLabel"
         type="button"
         class="skin-option skin-preferences"
@@ -55,6 +62,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import Icon from "./Icon.vue";
+import { vFitSwitcher } from "../services/switcher-placement.js";
 import { BUILTIN_SKIN_IDS } from "../../../src/shared/skin-catalog.js";
 import { focusHostButton } from "../services/host-chrome.js";
 
@@ -68,6 +76,7 @@ const props = defineProps<{
   modelValue: string;
   menuLabel: string;
   preferencesLabel?: string;
+  libraryLabel?: string;
   iconOnly?: boolean;
   options: SkinOption[];
 }>();
@@ -75,6 +84,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   "update:modelValue": [value: string];
   change: [value: string];
+  library: [];
   preferences: [trigger: HTMLElement | null];
 }>();
 
@@ -100,6 +110,10 @@ function dismiss() {
   if (!open.value) return;
   close();
   focusTrigger();
+}
+function openLibrary() {
+  close();
+  emit("library");
 }
 function openPreferences() {
   close();

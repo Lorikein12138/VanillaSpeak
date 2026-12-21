@@ -14,7 +14,7 @@ Diese Seite enthält die ursprünglichen WebSpeak-Versionshinweise. Quellcode un
 
 WebSpeak ist ein selbst gehosteter Browserclient und ein Sprach-Gateway für TeamSpeak 3 und TeamSpeak 6. Nutzer verwenden Sprache, Chat und Bildschirmfreigabe im Browser; Betreiber verwalten Zielserver, Zugriff und Daten über die Webkonsole.
 
-VanillaSpeak basiert auf [WebSpeak v0.3.4 (Upstream)](#latest-release-notes). Neu sind automatische Hintergrundaudio-Umschaltung, GTCRN, optionales TURN sowie Wiederherstellung und App-Verknüpfungen in der Symbolleiste.
+VanillaSpeak basiert auf [WebSpeak v0.3.6 (Upstream)](#latest-release-notes). Neu sind Tabs im Arbeitsbereich, ein anpassbarer Chatbereich und die automatische Mikrofonverstärkung.
 
 
 
@@ -325,6 +325,18 @@ Funktionale Plugins sind unabhängige Anwendungen mit Browserfunktionen und opti
 Die folgenden Versionshinweise beschreiben die ursprünglichen WebSpeak-Versionen.
 
 <a id="latest-release-notes"></a>
+
+### [v0.3.6](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.6) · 2026-12-21
+
+**Sprachbereich, automatische Mikrofonverstärkung und Plugin-Downloads**
+
+- **Arbeitsbereich** ([#81](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/pull/81)). Trennlinien lassen sich verschieben. Wer mehr Platz für die Bildschirmfreigabe braucht, kann den Chat einklappen. Über die Tab-Leiste lassen sich Sprachraum und Apps wechseln sowie Apps schließen. Auch die mobile Ansicht und die Verwaltungskonsole wurden überarbeitet.
+- **Bildschirmfreigabe und Mitglieder.** Die Vorschau lässt sich im Vollbild öffnen. Beim Verlassen des Vollbilds oder beim Tabwechsel geben ausgeblendete Player ihre Ressourcen frei. Fehler bei der Kanalhierarchie, den Avataren und den Serverbannern wurden behoben.
+- **Automatische Mikrofonverstärkung** ([#79](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/pull/79)) gleicht Lautstärkeunterschiede aus. Sie ist standardmäßig aktiv und lässt sich in den Audioeinstellungen abschalten. Falls das Modul nicht startet, funktioniert das Mikrofon weiter.
+- **Plugins und Skins.** Bei Verbindungsabbrüchen oder Anfragelimits von GitHub Raw ruft WebSpeak dieselbe Revision über die GitHub Contents API ab. Plugin-Dateinamen dürfen Versionsnummern enthalten. Die Installation prüft weiterhin SHA-256 und Manifest.
+- **Erweiterungen.** Die Plugin-API v2 bleibt verfügbar. Die v3 gewährt nur deklarierte Funktionen. Apps, die Audio steuern oder Chatnachrichten senden können, erfordern beim Öffnen eine Bestätigung. Skin-Erweiterungen können getrennten lokalen Speicher für Einstellungen anfordern. Stage Surface zeigt eigene Tabs und Inhaltsbereiche.
+
+**Vor dem Upgrade** Daten und Schlüssel sichern. Beide Linux-Pakete werden unter Ubuntu 24.04 erstellt. Nach einem Plugin-Update in `/admin/plugins` den Code erneut prüfen, das Plugin als vertrauenswürdig markieren und aktivieren.
 
 ### [v0.3.4](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4) · 2026-12-09
 

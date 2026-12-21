@@ -1,4 +1,5 @@
 const zh = {
+  overviewPeak: "会话峰值", overviewUptime: "运行时长", overviewActions: "快捷操作",
   adminDeployment: "部署方式", adminDeploymentDocker: "Docker Compose", adminDeploymentSource: "源码部署",
   adminUpdateUnavailable: "请通过 VanillaSpeak 源码或部署镜像更新此实例。",
   adminWsGroup: "VanillaSpeak 实例", adminTsGroup: "TeamSpeak 服务", adminOptional: "可选",
@@ -23,6 +24,7 @@ const zh = {
 } as const;
 type Keys = keyof typeof zh;
 const en = {
+  overviewPeak: "Peak sessions", overviewUptime: "Uptime", overviewActions: "Quick actions",
   adminDeployment: "Deployment", adminDeploymentDocker: "Docker Compose", adminDeploymentSource: "Source checkout",
   adminUpdateUnavailable: "Update this instance from VanillaSpeak source or its deployment image.",
   adminWsGroup: "VanillaSpeak instance", adminTsGroup: "TeamSpeak service", adminOptional: "Optional",
@@ -46,6 +48,7 @@ const en = {
   adminTsNotEnabled: "Not enabled", adminTsConfigured: "Enabled · read on demand", adminTsConfigurationSaved: "Status requests use the saved connection. Opening this page does not automatically connect to TS.",
 } satisfies Record<Keys, string>;
 const de = {
+  overviewPeak: "Sitzungsspitze", overviewUptime: "Betriebszeit", overviewActions: "Schnellaktionen",
   adminDeployment: "Bereitstellung", adminDeploymentDocker: "Docker Compose", adminDeploymentSource: "Quellcode",
   adminUpdateUnavailable: "Aktualisiere diese Instanz aus dem VanillaSpeak-Quellcode oder mit dem bereitgestellten Image.",
   adminWsGroup: "VanillaSpeak-Instanz", adminTsGroup: "TeamSpeak-Dienst", adminOptional: "Optional",
@@ -69,6 +72,7 @@ const de = {
   adminTsNotEnabled: "Nicht aktiviert", adminTsConfigured: "Aktiviert · Abruf bei Bedarf", adminTsConfigurationSaved: "Statusabfragen verwenden die gespeicherte Verbindung. Diese Seite verbindet nicht automatisch mit TS.",
 } satisfies Record<Keys, string>;
 const ru = {
+  overviewPeak: "Пик сеансов", overviewUptime: "Время работы", overviewActions: "Быстрые действия",
   adminDeployment: "Развёртывание", adminDeploymentDocker: "Docker Compose", adminDeploymentSource: "Из исходного кода",
   adminUpdateUnavailable: "Обновляйте экземпляр из исходного кода VanillaSpeak или с помощью образа развёртывания.",
   adminWsGroup: "Экземпляр VanillaSpeak", adminTsGroup: "Служба TeamSpeak", adminOptional: "Необязательно",
@@ -92,6 +96,7 @@ const ru = {
   adminTsNotEnabled: "Не включено", adminTsConfigured: "Включено · чтение по запросу", adminTsConfigurationSaved: "Статус запрашивается с сохранёнными настройками. Открытие страницы не подключается к TS автоматически.",
 } satisfies Record<Keys, string>;
 const ja = {
+  overviewPeak: "最大セッション数", overviewUptime: "稼働時間", overviewActions: "クイック操作",
   adminDeployment: "デプロイ方式", adminDeploymentDocker: "Docker Compose", adminDeploymentSource: "ソースコード",
   adminUpdateUnavailable: "VanillaSpeak のソースコードまたはデプロイイメージから更新してください。",
   adminWsGroup: "VanillaSpeak インスタンス", adminTsGroup: "TeamSpeak サービス", adminOptional: "任意",

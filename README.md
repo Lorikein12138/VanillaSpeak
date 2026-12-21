@@ -20,9 +20,9 @@ VanillaSpeak 是面向 TeamSpeak 3 和 TeamSpeak 6 的自托管网页语音客�
 
 ## 核心功能
 
-- **实时语音** — 支持语音激活、麦克风测试和[本地降噪](./docs/MICROPHONE_DENOISE.md)，也可以单独调节每位成员的音量。
+- **实时语音** — 支持语音激活、麦克风测试、[自动增益](./docs/MICROPHONE_AGC.md)和[本地降噪](./docs/MICROPHONE_DENOISE.md)，也可以单独调节每位成员的音量。
 - **频道与消息** — 在频道树中查看成员和发言状态，切换频道，发送频道消息或私聊。
-- **屏幕共享** — 在桌面浏览器中分享屏幕、窗口或标签页，支持在浏览器之间观看。
+- **屏幕共享** — 在桌面浏览器中分享屏幕、窗口或标签页，可在标签页间切换共享画面与语音房间、全屏预览或收起聊天面板。
 - **身份与邀请** — 导入或导出 TeamSpeak 3 身份，收藏常用服务器，通过邀请链接加入。
 - **外观与扩展** — 内置日间和夜间主题，支持安装第三方[皮肤](./docs/SKIN_DEVELOPMENT.md)和[插件](./docs/PLUGIN_DEVELOPMENT.md)。
 - **管理控制台** — 设置目标服务器和访问规则，管理邀请与在线会话，查看日志和备份数据。
@@ -64,7 +64,7 @@ docker compose up -d
 docker compose ps
 ```
 
-默认使用 [Docker Hub](https://hub.docker.com/r/lorikein12138/vanillaspeak) 镜像。也可将 `image` 改为 `ghcr.io/lorikein12138/vanillaspeak:latest`，从 [GHCR](https://github.com/Lorikein12138/VanillaSpeak/pkgs/container/vanillaspeak) 拉取。两个仓库的 `latest` 都跟随最新正式版。需要固定版本时，可将 `latest` 换成 `v0.3.5-r3`。
+默认使用 [Docker Hub](https://hub.docker.com/r/lorikein12138/vanillaspeak) 镜像。也可将 `image` 改为 `ghcr.io/lorikein12138/vanillaspeak:latest`，从 [GHCR](https://github.com/Lorikein12138/VanillaSpeak/pkgs/container/vanillaspeak) 拉取。两个仓库的 `latest` 都跟随最新正式版。需要固定版本时，可将 `latest` 换成 `v0.3.6-r1`。
 
 ### 从源码构建
 
@@ -97,6 +97,6 @@ docker compose up -d --build
 
 ## 版本与许可
 
-VanillaSpeak 基于 [WebSpeak](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak) 开发，当前上游基线为 [v0.3.5](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.5)。发布标签采用 `v<上游版本>-r<修订号>`，例如 [v0.3.5-r3](https://github.com/Lorikein12138/VanillaSpeak/releases/tag/v0.3.5-r3) 表示该基线上的第三次发布。更新上游基线后，修订号从 `r1` 重新开始。
+VanillaSpeak 基于 [WebSpeak](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak) 开发，当前上游基线为 [v0.3.6](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.6)。发布标签采用 `v<上游版本>-r<修订号>`，例如 [v0.3.6-r1](https://github.com/Lorikein12138/VanillaSpeak/releases/tag/v0.3.6-r1) 表示该基线上的首次发布。更新上游基线后，修订号从 `r1` 重新开始。
 
 项目采用 [AGPL-3.0-only](./LICENSE) 许可。上游来源、修改记录和第三方许可见 [NOTICE.md](./NOTICE.md)。

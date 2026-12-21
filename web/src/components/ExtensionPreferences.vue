@@ -9,6 +9,7 @@
         <h3>{{ copy.extensions }}</h3>
         <p class="appearance-scope">{{ copy.scope }}</p>
         <p>{{ copy.explanation }}</p>
+        <p>{{ instanceAuthorizationCopy[language].controls }}</p>
         <p role="status">{{ thirdPartyAllowed ? copy.enabled : copy.disabled }}</p>
         <button type="button" class="product-control" :class="{ 'product-primary': !thirdPartyAllowed }"
           @click="setInstanceAuthorization(!thirdPartyAllowed)">{{ thirdPartyAllowed ? copy.disable : copy.enable }}</button>
@@ -32,6 +33,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import type { SiteLanguage } from "../../../src/site-copy.js";
+import { instanceAuthorizationCopy } from "../i18n/instance-authorization.js";
 import { appearanceCopy } from "../i18n/appearance.js";
 import { setInstanceAuthorization, thirdPartyAllowed } from "../services/instance-authorization.js";
 import type { SkinOption } from "./SkinSwitcher.vue";

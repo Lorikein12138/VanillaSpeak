@@ -196,6 +196,7 @@ import {
   hostChromeActiveSkinId,
   isHostPartHidden,
   isHostPartVisuallyReachable,
+  isMobileRecoveryMenuReachable,
   isRecoveryShortcut,
   isThirdPartySkinActive,
   focusHostButton,
@@ -226,14 +227,14 @@ import {
   resolveHostRecoveryPresentation,
 } from "../services/host-recovery-presentation.js";
 
-const props = withDefaults(defineProps<{ language: SiteLanguage; connected?: boolean; pluginLibraryAvailable?: boolean; preferencesAvailable?: boolean; skinLauncherMounted?: boolean; skinSurfaceActive?: boolean }>(), { connected: false });
+const props = withDefaults(defineProps<{ language: SiteLanguage; connected?: boolean; pluginLibraryAvailable?: boolean; preferencesAvailable?: boolean; skinLauncherMounted?: boolean; skinSurfaceActive?: boolean; mobileMenuSection?: "channels" | "chat" | "voice" | "more" }>(), { connected: false });
 const emit = defineEmits<{ preferences: [restoreFocus: () => boolean] }>();
 const copy = computed(() => hostChromeCopy[props.language] ?? hostChromeCopy.en);
 
 // Styles live inside the closed shadow root: the component's scoped stylesheet
 // in <head> cannot cross the shadow boundary.
 const RECOVERY_LAYER_CSS = `
-:host { font: 11px/1.2 ui-sans-serif, system-ui, sans-serif; }
+:host { font: 11px/1.2 var(--ws-font-sans, ui-sans-serif, system-ui, sans-serif); }
 .ws-host-recovery {
   --recovery-hit-target: var(--ws-control-hit, 38px);
   position: fixed;
@@ -336,7 +337,7 @@ const RECOVERY_LAYER_CSS = `
   background: var(--ws-toolbar-background, #fff);
   color: var(--ws-toolbar-foreground, #31524f);
   box-shadow: var(--ws-toolbar-shadow, none);
-  font-family: var(--ws-toolbar-font, ui-sans-serif, system-ui, sans-serif);
+  font-family: var(--ws-toolbar-font, var(--ws-font-sans, ui-sans-serif, system-ui, sans-serif));
   font-size: var(--ws-toolbar-font-size, 11px);
   line-height: 1.25;
   text-align: center;
@@ -377,6 +378,7 @@ const layer: HostOwnedLayer | null = createHostOwnedLayer("recovery", RECOVERY_L
 // third-party skin is active the entry is persistent and this sample only
 // matters for the official-skin fallback.
 const launcherReachable = ref(true);
+const mobileRecoveryMenuReachable = ref(false);
 const showRecovery = computed(() => shouldShowRecovery({
   connected: props.connected && Boolean(props.pluginLibraryAvailable),
   thirdPartyAllowed: thirdPartyAllowed.value,
@@ -384,6 +386,7 @@ const showRecovery = computed(() => shouldShowRecovery({
     || Boolean(slotConfig.value || builtInSlotConfig.value || librarySlotConfig.value),
   launcherHiddenByConfig: isHostPartHidden("host.plugins.launcher"),
   launcherReachable: launcherReachable.value,
+  mobileRecoveryMenuReachable: Boolean(props.mobileMenuSection) && !props.skinSurfaceActive && mobileRecoveryMenuReachable.value,
 }));
 
 // The documented shortcut can summon the same host-owned entry even while a
@@ -785,6 +788,8 @@ function onKeydown(event: KeyboardEvent) {
 let reachabilityTimer: ReturnType<typeof setInterval> | undefined;
 function refreshLauncherReachability() {
   launcherReachable.value = isHostPartVisuallyReachable("host.plugins.launcher");
+  mobileRecoveryMenuReachable.value = Boolean(props.mobileMenuSection) && !props.skinSurfaceActive
+    && isMobileRecoveryMenuReachable(props.mobileMenuSection === "more");
 }
 
 watch(
@@ -825,8 +830,9 @@ watch(
 // Home <-> voice page and skin switches replace the controls the floating
 // capsule was avoiding; re-place it promptly (and back to its default corner
 // when that is free) instead of leaving it where the previous screen needed it.
-watch([() => props.connected, hostChromeActiveSkinId], () => {
+watch([() => props.connected, () => props.mobileMenuSection, () => props.skinSurfaceActive, hostChromeActiveSkinId], () => {
   void nextTick(() => {
+    refreshLauncherReachability();
     revalidateBindings();
     floatingAvoidance?.screenChanged();
   });
@@ -857,6 +863,7 @@ onMounted(() => {
   if (typeof MutationObserver === "function") {
     pageObserver = new MutationObserver(() => {
       void nextTick(() => {
+        refreshLauncherReachability();
         syncPopover();
         syncToolbarPopovers();
         revalidateBindings();

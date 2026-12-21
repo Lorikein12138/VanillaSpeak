@@ -18,6 +18,8 @@ This VanillaSpeak snapshot imports WebSpeak v0.3.2 from the commit linked above.
 
 WebSpeak 的版权及贡献归属原作者与贡献者。VanillaSpeak 的修改由其贡献者保有相应版权。第三方材料随附的许可与归属继续适用。Copyright in WebSpeak and its contributions remains with the original authors and contributors. VanillaSpeak contributors retain their respective copyright in their changes. Third-party materials retain their accompanying licenses and attribution.
 
+- 2026-12-21 · VanillaSpeak 同步 WebSpeak [v0.3.6](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.6) 的语音工作区、自动增益、扩展能力授权与商店更新，沿用本项目品牌和日间、夜间主题。VanillaSpeak adapted the v0.3.6 voice workspace, automatic gain control, extension capabilities and store updates for its own branding and Day and Night themes.
+
 ## 贡献者 · Contributors
 
 感谢协议 SDK 作者、代码与文档贡献者，以及独立皮肤的原始作者。Thanks to the SDK author, code and documentation contributors, and original skin authors.
