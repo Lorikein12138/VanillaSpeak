@@ -115,6 +115,8 @@
             <span class="admin-nav-heading">{{ tr('adminWsGroup') }}</span>
             <RouterLink to="/admin" exact-active-class="active"><Icon name="activity" :size="18" />{{ tr('overview') }}</RouterLink>
             <RouterLink to="/admin/server" active-class="active"><Icon name="server" :size="18" />{{ tr('adminInstanceSettings') }}</RouterLink>
+            <RouterLink to="/admin/seo" active-class="active"><Icon name="search" :size="18" />{{ tr('seoTitle') }}</RouterLink>
+            <RouterLink to="/admin/branding" active-class="active"><Icon name="star" :size="18" />{{ tr('brandingTitle') }}</RouterLink>
             <RouterLink to="/admin/operations" active-class="active"><Icon name="users" :size="18" />{{ tr('adminInstanceOperations') }}</RouterLink>
             <RouterLink to="/admin/skins" active-class="active"><Icon name="compass" :size="18" />{{ tr('skinLibrary') }}</RouterLink>
             <RouterLink to="/admin/sounds" active-class="active"><Icon name="volume" :size="18" />{{ tr('soundsTitle') }}</RouterLink>
@@ -188,6 +190,8 @@
           v-model:welcome-language="welcomeLanguage"
           @webrtc-toggle="handleWebRtcToggle"
         />
+        <AdminSeo v-else-if="route.path === '/admin/seo'" :model="adminSeo" :i18n="i18n" />
+        <AdminBranding v-else-if="route.path === '/admin/branding'" :model="adminBranding" :i18n="i18n" />
         <AdminOperations
           v-else-if="route.path === '/admin/operations'"
           :model="adminOperations"
@@ -266,6 +270,8 @@
               <header><div><h3><Icon name="waveform" :size="20" />{{ tr('adminWsGroup') }}</h3><p>{{ tr('adminWsManageLead') }}</p></div></header>
               <div class="admin-domain-links">
                 <RouterLink to="/admin/server"><Icon name="server" :size="17" />{{ tr('adminInstanceSettings') }}</RouterLink>
+                <RouterLink to="/admin/seo"><Icon name="search" :size="17" />{{ tr('seoTitle') }}</RouterLink>
+                <RouterLink to="/admin/branding"><Icon name="star" :size="17" />{{ tr('brandingTitle') }}</RouterLink>
                 <RouterLink to="/admin/operations"><Icon name="users" :size="17" />{{ tr('adminInstanceOperations') }}</RouterLink>
                 <RouterLink to="/admin/skins"><Icon name="compass" :size="17" />{{ tr('skinLibrary') }}</RouterLink>
                 <RouterLink to="/admin/sounds"><Icon name="volume" :size="17" />{{ tr('soundsTitle') }}</RouterLink>
@@ -362,6 +368,10 @@ import { useAdminI18n } from "../composables/useAdminI18n.js";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import Icon from "../components/Icon.vue";
 import AdminServerSettings from "../components/admin/AdminServerSettings.vue";
+import AdminBranding from "../components/admin/AdminBranding.vue";
+import { useAdminBranding } from "../composables/useAdminBranding.js";
+import AdminSeo from "../components/admin/AdminSeo.vue";
+import { useAdminSeo } from "../composables/useAdminSeo.js";
 import AdminOperations from "../components/admin/AdminOperations.vue";
 import AdminSkins from "../components/admin/AdminSkins.vue";
 import AdminSounds from "../components/admin/AdminSounds.vue";
@@ -426,6 +436,8 @@ const { serverForm, savedSettings, loadServerSettings } = serverSettings;
 const savedTsTarget = computed(() => splitTeamSpeakTarget(savedSettings.value?.target));
 const initialSection = computed(() => typeof route.query.section === "string" ? route.query.section : undefined);
 const currentScope = computed(() => route.path === "/admin/ts-admin" ? tr("adminTsGroup") : tr("adminWsGroup"));
+const adminBranding = useAdminBranding({ api: adminApi, tr, errorText });
+const adminSeo = useAdminSeo({ api: adminApi, tr, errorText });
 const adminOperations = useAdminOperations({ api: adminApi, errorMessage, errorText, tr, refreshOverview: loadOverview });
 const { loadOperations } = adminOperations;
 const adminSkins = useAdminSkins({ api: adminApi, tr });
@@ -437,7 +449,7 @@ const adminTsAdmin = useAdminTsAdmin({ api: adminApi, errorMessage, errorText, t
 const { loadSettings: loadTsAdminSettings } = adminTsAdmin;
 
 const passwordStrength = computed(() => Math.min(100, Math.max(8, newPassword.value.length * 5 + (/[\s\W]/.test(newPassword.value) ? 15 : 0))));
-const currentPageTitle = computed(() => route.path === "/admin/plugins" ? pluginTranslations[language.value].store : route.path === "/admin/server" ? tr('adminInstanceSettings') : route.path === "/admin/operations" ? tr('adminInstanceOperations') : route.path === "/admin/skins" ? tr('skinLibrary') : route.path === "/admin/sounds" ? tr('soundsTitle') : route.path === "/admin/ts-admin" ? tr('tsAdminTitle') : tr('overview'));
+const currentPageTitle = computed(() => route.path === "/admin/plugins" ? pluginTranslations[language.value].store : route.path === "/admin/server" ? tr('adminInstanceSettings') : route.path === "/admin/seo" ? tr('seoTitle') : route.path === "/admin/branding" ? tr('brandingTitle') : route.path === "/admin/operations" ? tr('adminInstanceOperations') : route.path === "/admin/skins" ? tr('skinLibrary') : route.path === "/admin/sounds" ? tr('soundsTitle') : route.path === "/admin/ts-admin" ? tr('tsAdminTitle') : tr('overview'));
 const targetStatusText = computed(() => overview.teamSpeak.status === "reachable" ? tr('reachable') : overview.teamSpeak.status === "unreachable" ? tr('unreachable') : tr('notTested'));
 const webrtcPortRangeText = computed(() => `${serverForm.webRtcUdpStart}–${serverForm.webRtcUdpEnd}`);
 
@@ -447,13 +459,17 @@ watch(() => route.path, (path, previous) => {
   errorMessage.value = "";
   pageRequests.cancel("overview");
   if (previous === "/admin/server") serverSettings.cancelRequests();
+  if (previous === "/admin/branding") adminBranding.reset();
+  if (previous === "/admin/seo") adminSeo.reset();
   if (previous === "/admin/operations") adminOperations.cancelRequests();
   if (previous === "/admin/skins") adminSkins.cancelRequests();
   if (previous === "/admin/sounds") adminSounds.cancelRequests();
   if (previous === "/admin/plugins") adminPlugins.cancelRequests();
   if (previous === "/admin/ts-admin") adminTsAdmin.cancelRequests();
-  if (screen.value !== "admin" || loading.value || submitting.value || loggingOut.value) return;
-  if (path === "/admin/operations") void loadOperations();
+  if (screen.value !== "admin" || (loading.value && path !== "/admin/seo" && path !== "/admin/branding") || submitting.value || loggingOut.value) return;
+  if (path === "/admin/branding") void adminBranding.load();
+  else if (path === "/admin/seo") void adminSeo.load();
+  else if (path === "/admin/operations") void loadOperations();
   else if (path === "/admin/skins") void loadSkinCatalog();
   else if (path === "/admin/sounds") void loadChannelSounds();
   else if (path === "/admin/plugins") void adminPlugins.load();
@@ -466,6 +482,8 @@ function cancelPendingWork() {
   pageRequests.reset();
   serverSettings.cancelRequests();
   adminOperations.cancelRequests();
+  adminSeo.cancelRequests();
+  adminBranding.cancelRequests();
   adminSkins.cancelRequests();
   adminSounds.cancelRequests();
   adminPlugins.cancelRequests();
@@ -477,6 +495,8 @@ function cancelPendingWork() {
 function resetPrivateState() {
   serverSettings.reset(); adminOperations.reset(); adminSkins.reset(); adminTsAdmin.reset();
   adminSounds.reset();
+  adminSeo.reset();
+  adminBranding.reset();
   adminPlugins.reset();
   Object.assign(overview, emptyOverview());
   loginPassword.value = ""; newPassword.value = ""; confirmNewPassword.value = "";
@@ -489,7 +509,9 @@ function report(error: unknown) {
 async function loadAdminData(request: { isCurrent(): boolean }) {
   await Promise.all([loadOverview(), loadServerSettings()]);
   if (!request.isCurrent()) return;
-  if (route.path === "/admin/operations") await loadOperations();
+  if (route.path === "/admin/branding") { if (!adminBranding.loading.value && !adminBranding.saved.value) void adminBranding.load(); }
+  else if (route.path === "/admin/seo") { if (!adminSeo.loading.value && !adminSeo.saved.value) void adminSeo.load(); }
+  else if (route.path === "/admin/operations") await loadOperations();
   else if (route.path === "/admin/skins") await loadSkinCatalog();
   else if (route.path === "/admin/sounds") await loadChannelSounds();
   else if (route.path === "/admin/plugins") await adminPlugins.load();

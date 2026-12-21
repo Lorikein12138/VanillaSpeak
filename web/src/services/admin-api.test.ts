@@ -186,3 +186,69 @@ test("HTTP failures and network failures are normalized without exposing arbitra
   const offline = createAdminApi({ csrfToken: () => "", fetch: async () => { throw new Error("private network details"); } });
   await assert.rejects(offline.overview(), error => error instanceof AdminApiError && error.message === "REQUEST_FAILED");
 });
+test("SEO API validates projected settings and previews and uses authenticated PUT", async () => {
+  const settings = { homeTitleZh: "中文", homeTitleEn: "English", homeDescriptionZh: "描述", homeDescriptionEn: "Description",
+    canonicalOrigin: "https://voice.example", socialImageUrl: "", indexEnabled: true };
+  const preview = { title: "English", description: "Description", canonicalUrl: "https://voice.example/", socialImageUrl: "", siteName: "Voice", indexable: true };
+  const view = { settings, previews: { zh: { ...preview, title: "中文" }, en: preview } };
+  let result: unknown = { ...view, ignored: true, settings: { ...settings, ignored: true } };
+  let status = 200;
+  const api = createAdminApi({ csrfToken: () => "csrf", fetch: async (url, init) => {
+    assert.equal(url, "/api/admin/seo");
+    if (init?.method === "PUT") {
+      assert.equal(new Headers(init.headers).get("x-csrf-token"), "csrf");
+      assert.equal(new Headers(init.headers).get("content-type"), "application/json");
+      assert.deepEqual(JSON.parse(String(init.body)), settings);
+    }
+    return json(result, status);
+  } });
+  assert.deepEqual(await api.seoSettings(), view);
+  result = { ok: true, ...view };
+  assert.deepEqual(await api.saveSeoSettings(settings), result);
+  for (const bad of [
+    { ...view, settings: { ...settings, indexEnabled: "true" } },
+    { ...view, settings: { ...settings, homeTitleEn: 42 } },
+    { ...view, previews: { zh: preview, en: { ...preview, indexable: "true" } } },
+    { ...view, previews: { zh: preview } },
+    { ...view, previews: { zh: preview, en: { ...preview, socialImageUrl: "javascript:alert(1)" } } },
+  ]) {
+    result = bad;
+    await assert.rejects(api.seoSettings(), { code: "INVALID_ADMIN_RESPONSE" });
+  }
+  result = { ...view, ok: false };
+  await assert.rejects(api.saveSeoSettings(settings), { code: "INVALID_ADMIN_RESPONSE" });
+  status = 400; result = { code: "INVALID_SEO_SETTINGS" };
+  await assert.rejects(api.saveSeoSettings(settings), { code: "INVALID_SEO_SETTINGS", status: 400 });
+});
+test("branding API validates both slots and sends binary authenticated upload and reset", async () => {
+  const defaultAsset = { url: "/webspeak-icon.jpg", customized: false };
+  const logo = { url: "/brand/logo?v=" + "a".repeat(64), customized: true };
+  const view = { logo, favicon: defaultAsset };
+  const file = new File([new Uint8Array([1, 2, 3])], "image.png");
+  let result: unknown = view;
+  let method = "GET";
+  const api = createAdminApi({ csrfToken: () => "csrf", fetch: async (url, init) => {
+    assert.equal(init?.method, method);
+    assert.equal(url, "/api/admin/branding" + (method === "GET" ? "" : "/logo"));
+    if (method !== "GET") assert.equal(new Headers(init?.headers).get("x-csrf-token"), "csrf");
+    if (method === "PUT") {
+      assert.equal(init?.body, file);
+      assert.equal(new Headers(init?.headers).get("content-type"), "application/octet-stream");
+    }
+    if (method === "DELETE") {
+      assert.equal(init?.body, "{}");
+      assert.equal(new Headers(init?.headers).get("content-type"), "application/json");
+    }
+    return json(result);
+  } });
+  assert.deepEqual(await api.branding(), view);
+  method = "PUT";
+  assert.deepEqual(await api.uploadBranding("logo", file), view);
+  method = "DELETE"; result = { logo: defaultAsset, favicon: defaultAsset };
+  assert.deepEqual(await api.resetBranding("logo"), result);
+  method = "GET";
+  for (const url of ["https://other.example/icon", "/brand/favicon?v=" + "a".repeat(64), "/brand/logo?v=x"]) {
+    result = { ...view, logo: { url, customized: true } };
+    await assert.rejects(api.branding(), { code: "INVALID_ADMIN_RESPONSE" });
+  }
+});

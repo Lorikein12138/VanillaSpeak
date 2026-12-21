@@ -1,3 +1,6 @@
+import { parseBrandingView } from "./branding.js";
+import { defaultSeoSettings, normalizeSeoSettings, type HomeSeo, type SeoSettings, type SeoSettingsView } from "./seo.js";
+
 /** Runtime-checked browser projections of the administration API. */
 export type AdminResponseReader<T> = (value: unknown) => T;
 type Reader = AdminResponseReader<unknown>;
@@ -21,6 +24,25 @@ function object<T extends Record<string, Reader>>(fields: T): AdminResponseReade
     return Object.fromEntries(Object.entries(fields).map(([key, read]) => [key, read(source[key])])) as { [K in keyof T]: ReturnType<T[K]> };
   };
 }
+
+const seoFields = object({
+  homeTitleZh: text, homeTitleEn: text, homeDescriptionZh: text, homeDescriptionEn: text,
+  canonicalOrigin: text, socialImageUrl: text, indexEnabled: boolean,
+});
+const seoSettings: AdminResponseReader<SeoSettings> = value => normalizeSeoSettings(seoFields(value));
+const homeSeoFields = object({
+  title: text, description: text, canonicalUrl: text, socialImageUrl: text, siteName: text, indexable: boolean,
+});
+const homeSeo: AdminResponseReader<HomeSeo> = value => {
+  const preview = homeSeoFields(value);
+  const urls = normalizeSeoSettings({
+    ...defaultSeoSettings(), canonicalOrigin: preview.canonicalUrl,
+    socialImageUrl: preview.socialImageUrl, indexEnabled: preview.indexable,
+  });
+  return { ...preview, canonicalUrl: urls.canonicalOrigin ? urls.canonicalOrigin + "/" : "", socialImageUrl: urls.socialImageUrl };
+};
+const seoPreviews = object({ zh: homeSeo, en: homeSeo });
+const seoView: AdminResponseReader<SeoSettingsView> = object({ settings: seoSettings, previews: seoPreviews });
 
 const auditEvent = object({ event: text, createdAt: text });
 const relayNode = object({ id: text, name: text, enabled: boolean, target: text, voiceEndpoint: text, hasToken: boolean });
@@ -143,6 +165,9 @@ export const adminResponses = {
   overview,
   settings,
   savedSettings: object({ ok: choice(true), settings }),
+  branding: parseBrandingView,
+  seoSettings: seoView,
+  savedSeoSettings: object({ ok: choice(true), settings: seoSettings, previews: seoPreviews }),
   sessions: object({ sessions: array(session) }),
   invites: object({ invites: array(invite) }),
   createdInvite: object({ ok: choice(true), token: nonempty, invite }),

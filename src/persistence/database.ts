@@ -7,9 +7,12 @@ import type { AdminCredential } from "../security/admin-password.js";
 import type { TeamSpeakProtocol } from "../server/teamspeak-adapter.js";
 import { DEFAULT_WEBRTC_UDP_PORT_RANGE } from "../server/webrtc-config.js";
 import type { VoiceProfileSetting } from "../shared/voice-profile.js";
+import type { BrandingSlot } from "../shared/branding.js";
+import type { SeoSettings } from "../shared/seo.js";
 
 export const DATABASE_SCHEMA_VERSION = 13;
 const VOICE_SETTINGS_META_KEY = "voice_settings_v1";
+const SEO_SETTINGS_META_KEY = "seo_settings_v1";
 export type AccessMode = "fixed" | "open";
 
 export interface PersistedSettings {
@@ -504,6 +507,30 @@ export class WebSpeakDatabase {
     this.database.prepare(
       "INSERT INTO metadata (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).run(key, value);
+  }
+
+  getSeoSettingsRaw(): string | null {
+    return this.getMeta(SEO_SETTINGS_META_KEY);
+  }
+
+  updateSeoSettings(settings: SeoSettings): void {
+    this.transaction(() => {
+      this.setMeta(SEO_SETTINGS_META_KEY, JSON.stringify(settings));
+      this.addAudit("SEO_SETTINGS_CHANGED");
+    });
+  }
+
+  getBrandingRaw(slot: BrandingSlot): string | null {
+    return this.getMeta("site_branding_" + slot + "_v1");
+  }
+
+  updateBranding(slot: BrandingSlot, value: { mime: string; base64: string } | null): string {
+    const raw = JSON.stringify(value);
+    this.transaction(() => {
+      this.setMeta("site_branding_" + slot + "_v1", raw);
+      this.addAudit(value ? "SITE_BRANDING_UPDATED" : "SITE_BRANDING_RESET", { slot });
+    });
+    return raw;
   }
 
   nextVisitorNumber(): number {

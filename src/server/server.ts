@@ -28,6 +28,8 @@ import type { PluginRegistry } from "../plugins/registry.js";
 import { PluginRuntime } from "../plugins/runtime.js";
 import { createPluginRuntimeRouter } from "../plugins/runtime-router.js";
 import { parseHiddenHostParts } from "../shared/skin-chrome.js";
+import { registerBrandingRoutes } from "./branding.js";
+import { NOINDEX, registerSeoFrontend } from "./seo.js";
 
 export interface WebServerOptions {
   port: number;
@@ -69,7 +71,11 @@ export function createWebServer(options: WebServerOptions): WebServer {
   }
 
   const json = express.json({ limit: "100kb" });
-  app.use((request, response, next) => request.path.startsWith("/api/admin/plugins") ? next() : json(request, response, next));
+  app.use((_request, response, next) => {
+    response.set("X-Robots-Tag", NOINDEX);
+    next();
+  });
+  app.use((request, response, next) => (request.path.startsWith("/api/admin/plugins") || (request.method === "PUT" && /^\/api\/admin\/branding\/[^/]+\/?$/i.test(request.path))) ? next() : json(request, response, next));
 
   const voiceBridge = new VoiceBridge({ ...options.voiceBridgeOptions, createWorkspaceInvite: (credentials, minutes) => options.adminService.createWorkspaceInvite(credentials, minutes), pluginRuntimeEnabled: !!options.pluginRegistry }, logger);
   const pluginRuntime = options.pluginRegistry ? new PluginRuntime({ registry: options.pluginRegistry, participant: token => voiceBridge.resolvePluginParticipant(token), logger,
@@ -366,13 +372,8 @@ export function createWebServer(options: WebServerOptions): WebServer {
     clientIp,
   }));
 
-  // Serve static frontend
-  if (options.staticDir) {
-    app.use(express.static(options.staticDir));
-    app.get(/^(?!\/api|\/ws)/, (_req, res) => {
-      res.sendFile(path.join(options.staticDir!, "index.html"));
-    });
-  }
+  registerBrandingRoutes(app, options.adminService, options.staticDir);
+  registerSeoFrontend(app, options.staticDir, () => options.adminService.getSeoSettings(), () => options.adminService.getBranding());
 
   voiceBridge.attach(server);
 

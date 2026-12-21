@@ -19,6 +19,8 @@ const inviteLabels: Record<ManagedInvite["status"], AdminTranslationKey> = {
   active: "active", expired: "expired", exhausted: "exhausted", revoked: "revoked",
 };
 const eventLabels: Record<string, AdminTranslationKey> = {
+  SITE_BRANDING_UPDATED: "brandingUpdatedEvent", SITE_BRANDING_RESET: "brandingResetEvent",
+  SEO_SETTINGS_CHANGED: "seoSettingsEvent",
   ADMIN_LOGIN_FAILED: "adminLoginFailedEvent", CONNECTION_TEST_SUCCEEDED: "connectionTestSucceededEvent", CONNECTION_TEST_FAILED: "connectionTestFailedEvent",
   ADMIN_LOGIN_SUCCEEDED: "loginEvent", ADMIN_LOGOUT: "logoutEvent", SETTINGS_CHANGED: "settingsEvent",
   ADMIN_INITIALIZED: "initializedEvent", LEGACY_CONFIG_IMPORTED: "importedEvent", CONNECTION_TEST: "testEvent",
@@ -35,6 +37,8 @@ const eventLabels: Record<string, AdminTranslationKey> = {
   TS_ADMIN_ACTION_SUCCEEDED: "tsAdminActionSuccessEvent", TS_ADMIN_ACTION_FAILED: "tsAdminActionFailureEvent", TS_ADMIN_ACTION_PARTIAL: "tsAdminActionPartialEvent",
 };
 const errorLabels: Record<string, AdminTranslationKey> = {
+  INVALID_BRANDING_IMAGE: "brandingInvalid", BRANDING_IMAGE_TOO_LARGE: "brandingTooLarge", INVALID_BRANDING_SLOT: "brandingInvalid",
+  INVALID_SEO_SETTINGS: "seoInvalid",
   UPDATE_UNAVAILABLE: "adminUpdateUnavailable",
   INVALID_PASSWORD: "invalidPassword", INVALID_ADMIN_PASSWORD: "setupPasswordShort", PASSWORD_CHANGE_REQUIRED: "changePasswordLead", RATE_LIMITED: "rateLimited",
   INVALID_WEBRTC_PUBLIC_HOST: "invalidWebRtcNetworkError", INVALID_WEBRTC_STUN_SERVER: "invalidWebRtcNetworkError", INVALID_WEBRTC_IPV6: "invalidWebRtcNetworkError",
