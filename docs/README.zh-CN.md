@@ -14,7 +14,7 @@
 
 WebSpeak 是可自行部署的 TeamSpeak 3 / TeamSpeak 6 网页客户端与语音网关。用户通过浏览器加入语音、聊天和屏幕共享；部署者通过管理员控制台管理目标服务器、访问策略和数据。
 
-VanillaSpeak 基于 [WebSpeak v0.3.4 上游版本](#latest-release-notes)。本版同步自动后台音轨切换、GTCRN 降噪、可选 TURN、恢复工具栏与插件快捷入口。
+VanillaSpeak 基于 [WebSpeak v0.3.6 上游版本](#latest-release-notes)，支持工作区标签、可调聊天面板和麦克风自动增益。
 
 
 
@@ -348,6 +348,18 @@ relay.example.com {
 以下更新日志记录上游 WebSpeak 的发布历史。
 
 <a id="latest-release-notes"></a>
+
+### [v0.3.6](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.6) · 2026-12-21
+
+**语音工作区、麦克风自动增益与插件工坊**
+
+- **工作区**（[#81](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/pull/81)）拖动分隔线即可调整面板宽度，收起聊天区可以给屏幕共享腾出空间。可在标签中切换语音房间与插件，直接关闭不需要的插件标签。同步调整了移动端布局和管理控制台。
+- **屏幕共享和成员列表**支持将共享预览全屏显示。退出全屏或切换标签后，隐藏的播放器会释放资源。修复了频道层级、成员头像和服务器横幅显示问题。
+- **麦克风自动增益**（[#79](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/pull/79)）默认开启，帮助减小说话音量的差异。可在音频设置中关闭。自动增益模块启动失败时，麦克风仍可继续发送声音。
+- **插件与皮肤商店**在 GitHub Raw 连接中断或限流时，自动尝试从 GitHub Contents API 读取同一版本。支持文件名带版本号的插件包，安装时仍会校验 SHA-256 和清单。
+- **扩展开发**保留插件 API v2 兼容性。v3 按声明提供能力，申请控制音频或发送聊天消息的插件会在打开时请求确认。皮肤扩展可申请隔离的本地偏好存储。Stage Surface 示例演示了自定义工作区标签和内容区。
+
+**升级提示**　升级前请备份数据和密钥。Linux x64 与 ARM64 安装包均在 Ubuntu 24.04 构建。更新插件后，请在 `/admin/plugins` 重新审核、信任并启用。
 
 ### [v0.3.4](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.4) · 2026-12-09
 

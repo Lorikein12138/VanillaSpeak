@@ -42,7 +42,16 @@ const tsOverview = () => ({ configurationRevision: "reviewed-configuration", ser
   channelCount: 1, clientCount: 1, channels: [{ id: "1", parentID: "0", name: "Lobby", description: "", totalClients: 1, hasPassword: false }],
   clients: [{ id: 42, uid: "selected-uid", nickname: "Selected user", channelID: "1", serverGroups: ["6"], away: false, inputMuted: false, outputMuted: false }],
   groups: [{ id: "6", name: "Member" }], bans: [], groupsAvailable: true, bansAvailable: true, observedAt: "2026-10-01T00:00:00Z" });
+const seoView = (title = "Saved", origin = "https://voice.example") => ({
+  settings: { homeTitleZh: "", homeTitleEn: title, homeDescriptionZh: "", homeDescriptionEn: "",
+    canonicalOrigin: origin, socialImageUrl: "", indexEnabled: true },
+  previews: {
+    zh: { title: "中文默认", description: "中文描述", canonicalUrl: origin + "/", socialImageUrl: "", siteName: "Voice", indexable: true },
+    en: { title, description: "English description", canonicalUrl: origin + "/", socialImageUrl: "", siteName: "Voice", indexable: true },
+  },
+});
 const defaults = path => ({
+  "/seo": seoView(),
   "/session": { authenticated: true, mustChangePassword: false, csrfToken: "test-csrf" },
   "/server": settings(), "/overview": overview, "/sessions": { sessions: [] }, "/invites": { invites: [] },
   "/update": { currentVersion: "0.3.3", deployment: { mode: "source", platform: "win32", architecture: "x64", applyAllowed: false, reasonCode: "UPDATE_UNAVAILABLE", upgradePath: "source" }, task: null },
@@ -926,4 +935,281 @@ test("a pending TS settings load preserves the port selected for a newer transpo
   assert.equal(model.form.transport, "ssh");
   assert.equal(model.form.queryPort, "10022");
   assert.equal(model.settingsDirty, true);
+});
+
+test("SEO direct navigation loads and saves only acknowledged preview values", async () => {
+  await mount("/admin/seo");
+  const model = reactive(state.adminSeo);
+  assert.equal(model.saved.previews.en.title, "Saved");
+  assert.equal(serverModel.serverForm.siteName, "Original");
+  model.form.homeTitleEn = " Draft ";
+  assert.equal(model.saved.previews.en.title, "Saved");
+  const save = deferred();
+  let writes = 0;
+  handler = (path, init) => {
+    if (path === "/seo" && init.method === "PUT") {
+      writes++;
+      assert.equal(JSON.parse(init.body).homeTitleEn, " Draft ");
+      return save.promise;
+    }
+    return Promise.resolve(json(defaults(path)));
+  };
+  const pending = model.save();
+  await model.save();
+  assert.equal(writes, 1);
+  save.resolve(json({ ok: true, ...seoView("Draft") }));
+  await pending;
+  assert.equal(model.form.homeTitleEn, "Draft");
+  assert.equal(model.saved.previews.en.title, "Draft");
+  assert.ok(model.notice);
+  model.form.homeTitleEn = "Invalid draft";
+  handler = () => Promise.resolve(json({ code: "INVALID_SEO_SETTINGS" }, 400));
+  await model.save();
+  assert.equal(model.form.homeTitleEn, "Invalid draft");
+  assert.equal(model.saved.previews.en.title, "Draft");
+  assert.ok(model.errorMessage);
+});
+
+test("leaving SEO cancels an older load or save and reentry loads fresh data", async () => {
+  await mount("/admin/seo");
+  const model = reactive(state.adminSeo), oldLoad = deferred(), oldSave = deferred();
+  handler = (path, init) => path === "/seo" ? oldLoad.promise : Promise.resolve(json(defaults(path)));
+  const loading = model.load();
+  await router.push("/admin/server");
+  handler = path => Promise.resolve(json(path === "/seo" ? seoView("Current") : defaults(path)));
+  await router.push("/admin/seo");
+  await nextTurn();
+  oldLoad.resolve(json(seoView("Obsolete")));
+  await loading;
+  assert.equal(model.saved.previews.en.title, "Current");
+  handler = (path, init) => path === "/seo" && init.method === "PUT" ? oldSave.promise : Promise.resolve(json(defaults(path)));
+  const saving = model.save();
+  await router.push("/admin/server");
+  handler = path => Promise.resolve(json(path === "/seo" ? seoView("Fresh") : defaults(path)));
+  await router.push("/admin/seo");
+  await nextTurn();
+  oldSave.resolve(json({ ok: true, ...seoView("Obsolete save") }));
+  await saving;
+  assert.equal(model.saved.previews.en.title, "Fresh");
+  assert.equal(model.saving, false);
+  assert.equal(serverModel.serverForm.siteName, "Original");
+});
+
+test("SEO logout and current 401 clear private state and ignore late responses", async () => {
+  await mount("/admin/seo");
+  const model = reactive(state.adminSeo), old = deferred();
+  handler = (path, init) => path === "/seo" && init.method === "PUT" ? old.promise : Promise.resolve(json(path === "/logout" ? { ok: true } : defaults(path)));
+  const pending = model.save();
+  await state.logout();
+  assert.equal(model.saved, null);
+  assert.equal(model.form.homeTitleEn, "");
+  handler = path => Promise.resolve(json(path === "/login" ? { ok: true, mustChangePassword: false, csrfToken: "replacement" }
+    : path === "/seo" ? seoView("Replacement") : defaults(path)));
+  await state.login();
+  await router.push("/admin/seo"); await nextTurn();
+  old.resolve(json({ ok: true, ...seoView("Old session") }));
+  await pending;
+  assert.equal(model.saved.previews.en.title, "Replacement");
+  handler = path => Promise.resolve(json({ code: "AUTH_REQUIRED" }, 401));
+  await model.save(); await nextTurn();
+  assert.equal(model.saved, null);
+  assert.equal(model.form.homeTitleEn, "");
+  assert.equal(model.saving, false);
+  assert.equal(state.screen, "login");
+});
+
+test("initial SEO load does not block navigation while the request is pending", async () => {
+  const first = deferred();
+  handler = path => path === "/seo" ? first.promise : Promise.resolve(json(defaults(path)));
+  await mount("/admin/seo");
+  const model = reactive(state.adminSeo);
+  assert.equal(model.loading, true);
+  assert.equal(model.saved, null);
+  await model.save();
+  await router.push("/admin/server");
+  handler = path => Promise.resolve(json(path === "/seo" ? seoView("Current") : defaults(path)));
+  await router.push("/admin/seo");
+  await nextTurn();
+  first.resolve(json(seoView("Obsolete")));
+  await nextTurn();
+  assert.equal(model.saved.previews.en.title, "Current");
+});
+
+test("SEO renders long descriptions as language-grouped multiline editors", async () => {
+  await mount("/admin/seo");
+  const { createSSRApp } = await import("vue");
+  const { renderToString } = await import("vue/server-renderer");
+  const { default: Component } = await vite.ssrLoadModule("/src/components/admin/AdminSeo.vue");
+  const longZh = "长描述内容。".repeat(180), longEn = "Long description. ".repeat(50);
+  const model = reactive(state.adminSeo);
+  model.form.homeDescriptionZh = longZh;
+  model.form.homeDescriptionEn = longEn;
+  const html = await renderToString(createSSRApp(Component, { model: state.adminSeo, i18n: state.i18n }));
+  assert.match(html, /<textarea[^>]*lang="zh-CN"[^>]*rows="[4-9]"[^>]*wrap="soft"[^>]*>/);
+  assert.match(html, /<textarea[^>]*lang="en"[^>]*rows="[4-9]"[^>]*wrap="soft"[^>]*>/);
+  assert.ok(html.includes(longZh));
+  assert.ok(html.includes(longEn));
+  assert.match(html, /role="group" aria-labelledby="seo-language-zh"/);
+  assert.match(html, /role="group" aria-labelledby="seo-language-en"/);
+  for (const field of ["zh-title", "zh-description", "en-title", "en-description"]) {
+    const language = field.slice(0, 2);
+    assert.ok(html.includes('aria-labelledby="seo-' + field + ' seo-language-' + language + '"'));
+  }
+});
+
+test("SEO replaces description line breaks only on submission and preserves rejected drafts", async () => {
+  await mount("/admin/seo");
+  const model = reactive(state.adminSeo);
+  model.form.homeTitleEn = " Draft ";
+  model.form.homeDescriptionZh = "第一行\n第二行\r\n第三行";
+  model.form.homeDescriptionEn = "First\rSecond\nThird\t";
+  let rejectedBody;
+  handler = (_path, init) => {
+    rejectedBody = JSON.parse(init.body);
+    return Promise.resolve(json({ code: "INVALID_SEO_SETTINGS" }, 400));
+  };
+  await model.save();
+  assert.equal(rejectedBody.homeTitleEn, " Draft ");
+  assert.equal(rejectedBody.homeDescriptionZh, "第一行 第二行 第三行");
+  assert.equal(rejectedBody.homeDescriptionEn, "First Second Third\t");
+  assert.equal(model.form.homeDescriptionZh, "第一行\n第二行\r\n第三行");
+  assert.equal(model.form.homeDescriptionEn, "First\rSecond\nThird\t");
+  assert.equal(model.saved.previews.en.description, "English description");
+
+  model.form.homeDescriptionEn = "First\rSecond\nThird";
+  const response = seoView("Draft");
+  response.settings.homeDescriptionZh = response.previews.zh.description = "第一行 第二行 第三行";
+  response.settings.homeDescriptionEn = response.previews.en.description = "First Second Third";
+  handler = (_path, init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(body.homeDescriptionZh, "第一行 第二行 第三行");
+    assert.equal(body.homeDescriptionEn, "First Second Third");
+    return Promise.resolve(json({ ok: true, ...response }));
+  };
+  await model.save();
+  assert.equal(model.form.homeDescriptionZh, "第一行 第二行 第三行");
+  assert.equal(model.form.homeDescriptionEn, "First Second Third");
+  assert.equal(model.saved.previews.en.description, "First Second Third");
+});
+test("branding selection, slot mutations and page cancellation release previews and preserve acknowledged images", async t => {
+  const defaultAsset = { url: "/webspeak-icon.jpg", customized: false };
+  const customLogo = { url: "/brand/logo?v=" + "a".repeat(64), customized: true };
+  const customFavicon = { url: "/brand/favicon?v=" + "b".repeat(64), customized: true };
+  let current = { logo: defaultAsset, favicon: defaultAsset };
+  let writes = 0;
+  const revoked = [];
+  let sequence = 0, decoder = () => Promise.resolve();
+  t.mock.method(URL, "createObjectURL", () => "blob:test-" + ++sequence);
+  t.mock.method(URL, "revokeObjectURL", url => revoked.push(url));
+  global("Image", class {
+    naturalWidth = 64; naturalHeight = 64;
+    decode() { return decoder(); }
+  });
+  global("fetch", (url, init) => handler(String(url).replace("/api/admin", ""), init));
+  handler = (path, init) => {
+    if (path === "/branding") return Promise.resolve(json(current));
+    if (path === "/branding/logo" && init.method === "PUT") {
+      writes++; current = { ...current, logo: customLogo }; return Promise.resolve(json(current));
+    }
+    if (path === "/branding/favicon" && init.method === "PUT") {
+      writes++; current = { ...current, favicon: customFavicon }; return Promise.resolve(json(current));
+    }
+    if (path === "/branding/logo" && init.method === "DELETE") {
+      writes++; current = { ...current, logo: defaultAsset }; return Promise.resolve(json(current));
+    }
+    return Promise.resolve(json(defaults(path)));
+  };
+  await mount("/admin/branding");
+  const model = reactive(state.adminBranding);
+  assert.deepEqual(model.saved, current);
+  const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "preview.png", { type: "image/png" });
+  await model.select("logo", file);
+  assert.ok(model.candidates.logo.url);
+  const firstUrl = model.candidates.logo.url;
+  await model.upload("logo");
+  assert.equal(model.saved.logo.url, customLogo.url);
+  assert.ok(revoked.includes(firstUrl));
+  await model.select("favicon", file);
+  await model.upload("favicon");
+  assert.equal(model.saved.favicon.url, customFavicon.url);
+  await model.restore("logo");
+  assert.equal(model.saved.logo.url, defaultAsset.url);
+  assert.equal(model.saved.favicon.url, customFavicon.url);
+  assert.equal(writes, 3);
+  await model.select("logo", new File([new Uint8Array(2_097_153)], "big.png"));
+  assert.equal(model.candidates.logo, null);
+  assert.ok(model.errorMessage);
+  decoder = () => Promise.reject(new Error("broken"));
+  await model.select("logo", file);
+  assert.equal(model.candidates.logo, null);
+  assert.ok(model.errorMessage);
+  decoder = () => Promise.resolve();
+  await model.select("logo", file);
+  const rejectedUrl = model.candidates.logo.url;
+  handler = () => Promise.resolve(json({ code: "INVALID_BRANDING_IMAGE" }, 400));
+  await model.upload("logo");
+  assert.equal(model.saved.logo.url, defaultAsset.url);
+  assert.ok(model.errorMessage);
+  const late = deferred();
+  decoder = () => late.promise;
+  const selection = model.select("favicon", file);
+  await nextTurn();
+  const pendingUrl = "blob:test-" + sequence;
+  await router.push("/admin/server");
+  assert.ok(revoked.includes(rejectedUrl));
+  assert.ok(revoked.includes(pendingUrl));
+  late.resolve();
+  await selection;
+  assert.equal(model.saved, null);
+  assert.equal(model.candidates.favicon, null);
+});
+
+test("branding renders both slots and cancels old mutations on logout or current 401", async t => {
+  const defaultAsset = { url: "/webspeak-icon.jpg", customized: false };
+  const custom = { url: "/brand/logo?v=" + "c".repeat(64), customized: true };
+  const current = { logo: custom, favicon: defaultAsset };
+  const stale = deferred();
+  let expired = false;
+  handler = (path, init) => {
+    if (path === "/branding") return Promise.resolve(json(current));
+    if (path === "/branding/logo" && init.method === "DELETE") return expired ? Promise.resolve(json({ code: "AUTH_REQUIRED" }, 401)) : stale.promise;
+    if (path === "/logout") return Promise.resolve(json({ ok: true }));
+    if (path === "/login") return Promise.resolve(json({ ok: true, mustChangePassword: false, csrfToken: "replacement" }));
+    return Promise.resolve(json(defaults(path)));
+  };
+  await mount("/admin/branding");
+  const model = reactive(state.adminBranding);
+  const { createSSRApp } = await import("vue");
+  const { renderToString } = await import("vue/server-renderer");
+  const { default: Component } = await vite.ssrLoadModule("/src/components/admin/AdminBranding.vue");
+  const html = await renderToString(createSSRApp(Component, { model: state.adminBranding, i18n: state.i18n }));
+  assert.equal(html.match(/type="file"/g)?.length, 2);
+  assert.ok(html.includes(custom.url));
+  assert.ok(html.includes(defaultAsset.url));
+  assert.ok(html.includes("自定义"));
+  assert.ok(html.includes("默认"));
+  const revoked = [];
+  t.mock.method(URL, "createObjectURL", () => "blob:logout");
+  t.mock.method(URL, "revokeObjectURL", url => revoked.push(url));
+  global("Image", class { naturalWidth = 64; naturalHeight = 64; async decode() {} });
+  const file = new File([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10)], "preview.png");
+  await model.select("favicon", file);
+  const pending = model.restore("logo");
+  await state.logout();
+  assert.equal(model.saved, null);
+  assert.equal(model.candidates.favicon, null);
+  assert.ok(revoked.includes("blob:logout"));
+  await state.login();
+  await router.push("/admin/branding"); await nextTurn();
+  stale.resolve(json({ logo: defaultAsset, favicon: defaultAsset }));
+  await pending;
+  assert.deepEqual(model.saved, current);
+  expired = true;
+  await model.select("favicon", file);
+  await model.restore("logo");
+  await nextTurn();
+  assert.equal(state.screen, "login");
+  assert.equal(model.saved, null);
+  assert.equal(model.candidates.favicon, null);
+  assert.equal(revoked.length, 2);
 });

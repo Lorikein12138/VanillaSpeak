@@ -10,6 +10,9 @@
   --ws-success: var(--good);
   --ws-warning: var(--caution);
   --ws-danger: var(--bad);
+  --ws-on-accent: var(--on-action);
+  --ws-surface-raised: var(--raised);
+  --ws-info: var(--info);
   --ws-border: var(--rule);
   --surface-0: var(--ws-page-bg);
   --surface-1: var(--ws-surface-1);

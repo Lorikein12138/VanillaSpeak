@@ -1,3 +1,5 @@
+import type { BrandingSlot } from "../../../src/shared/branding.js";
+import type { SeoSettings } from "../../../src/shared/seo.js";
 import { adminResponses, type AdminResponseReader } from "../../../src/shared/admin-responses.js";
 import type { AdminSettingsInput, ManagedInviteInput, TsAdminSettingsInput, TsAdminActionRequest } from "../../../src/shared/admin-inputs.js";
 import type { SkinStoreInstallInput } from "../../../src/shared/skin-store.js";
@@ -103,7 +105,7 @@ export function createAdminApi(options: AdminApiOptions) {
   return {
     invalidate() { generation++; for (const controller of pending) controller.abort(); },
     plugins: (signal?: AbortSignal) => request("/plugins", pluginResponses.installed, "GET", undefined, true, signal),
-    pluginStore: (signal?: AbortSignal) => request("/plugins/store", pluginResponses.catalog, "GET", undefined, true, signal),
+    pluginStore: (signal?: AbortSignal, refresh = false) => request(refresh ? "/plugins/store/refresh" : "/plugins/store", pluginResponses.catalog, refresh ? "POST" : "GET", refresh ? {} : undefined, true, signal),
     pluginRuntime: (signal?: AbortSignal) => request("/plugins/runtime", pluginResponses.runtime, "GET", undefined, true, signal),
     configurePluginRuntime: (publicOrigin: string, revision: string, signal?: AbortSignal) => request("/plugins/runtime", pluginResponses.runtime, "PUT", { publicOrigin, revision }, true, signal),
     restartPlugin: (id: string, revision: string, signal?: AbortSignal) => request(`/plugins/${encodeURIComponent(id)}/restart`, pluginResponses.saved, "POST", { revision }, true, signal),
@@ -118,6 +120,15 @@ export function createAdminApi(options: AdminApiOptions) {
     overview: (signal?: AbortSignal) => request("/overview", adminResponses.overview, "GET", undefined, true, signal),
     settings: (signal?: AbortSignal) => request("/server", adminResponses.settings, "GET", undefined, true, signal),
     saveSettings: (body: AdminSettingsInput, signal?: AbortSignal) => request("/server", adminResponses.savedSettings, "PUT", body, true, signal),
+    branding: (signal?: AbortSignal) => request("/branding", adminResponses.branding, "GET", undefined, true, signal),
+    uploadBranding(slot: BrandingSlot, file: File, signal?: AbortSignal) {
+      return execute(signal, async context => decode(await transport(context, `/branding/${encodeURIComponent(slot)}`, {
+        method: "PUT", headers: { "content-type": "application/octet-stream" }, body: file,
+      }), adminResponses.branding));
+    },
+    resetBranding: (slot: BrandingSlot, signal?: AbortSignal) => request(`/branding/${encodeURIComponent(slot)}`, adminResponses.branding, "DELETE", {}, true, signal),
+    seoSettings: (signal?: AbortSignal) => request("/seo", adminResponses.seoSettings, "GET", undefined, true, signal),
+    saveSeoSettings: (body: SeoSettings, signal?: AbortSignal) => request("/seo", adminResponses.savedSeoSettings, "PUT", body, true, signal),
     tsAdminSettings: (signal?: AbortSignal) => request("/ts-admin/settings", adminResponses.tsAdminSettings, "GET", undefined, true, signal),
     saveTsAdminSettings: (body: TsAdminSettingsInput, signal?: AbortSignal) => request("/ts-admin/settings", adminResponses.savedTsAdminSettings, "PUT", body, true, signal),
     tsAdminOverview: (signal?: AbortSignal) => request("/ts-admin/overview", adminResponses.tsAdminOverview, "POST", {}, true, signal),

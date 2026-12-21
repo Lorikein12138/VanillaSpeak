@@ -110,11 +110,20 @@
     >
       <aside class="admin-sidebar">
         <ProductBrand class="admin-brand" :size="32" :home-label="appearanceCopy(language).home" :subtitle="tr('adminConsole')" />
+        <RouterLink class="admin-target" to="/admin/server">
+          <Icon name="server" :size="18" />
+          <span><strong>{{ savedSettings?.siteName || tr("teamSpeakTarget") }}</strong>
+            <small>{{ overview.teamSpeak.target || savedSettings?.target || "—" }}</small>
+          </span>
+          <Icon name="chevron-right" :size="14" />
+        </RouterLink>
         <nav :aria-label="tr('adminConsole')" class="admin-primary-nav">
           <div class="admin-nav-group">
             <span class="admin-nav-heading">{{ tr('adminWsGroup') }}</span>
             <RouterLink to="/admin" exact-active-class="active"><Icon name="activity" :size="18" />{{ tr('overview') }}</RouterLink>
             <RouterLink to="/admin/server" active-class="active"><Icon name="server" :size="18" />{{ tr('adminInstanceSettings') }}</RouterLink>
+            <RouterLink to="/admin/seo" active-class="active"><Icon name="search" :size="18" />{{ tr('seoTitle') }}</RouterLink>
+            <RouterLink to="/admin/branding" active-class="active"><Icon name="star" :size="18" />{{ tr('brandingTitle') }}</RouterLink>
             <RouterLink to="/admin/operations" active-class="active"><Icon name="users" :size="18" />{{ tr('adminInstanceOperations') }}</RouterLink>
             <RouterLink to="/admin/skins" active-class="active"><Icon name="compass" :size="18" />{{ tr('skinLibrary') }}</RouterLink>
             <RouterLink to="/admin/sounds" active-class="active"><Icon name="volume" :size="18" />{{ tr('soundsTitle') }}</RouterLink>
@@ -188,6 +197,8 @@
           v-model:welcome-language="welcomeLanguage"
           @webrtc-toggle="handleWebRtcToggle"
         />
+        <AdminSeo v-else-if="route.path === '/admin/seo'" :model="adminSeo" :i18n="i18n" />
+        <AdminBranding v-else-if="route.path === '/admin/branding'" :model="adminBranding" :i18n="i18n" />
         <AdminOperations
           v-else-if="route.path === '/admin/operations'"
           :model="adminOperations"
@@ -227,105 +238,62 @@
               >{{ tr("gotIt") }}</button
             ></div
           >
-          <div class="hero-status"
-            ><div
-              ><small>{{ tr("systemStatus") }}</small
-              ><h2>{{ tr("adminWsOverviewTitle") }}</h2
-              ><p>{{ tr("adminWsOverviewLead") }}</p></div
-            ><span class="status-badge"><i></i>{{ tr("running") }}</span></div
-          >
-          <div class="metric-grid"
-            ><article
-              ><span
-                ><Icon
-                  name="activity"
-                  :size="20" /></span
-              ><small>{{ tr("gateway") }}</small
-              ><strong>{{ overview.gateway.version || "—" }}</strong
-              ><em>{{ formatUptime(overview.gateway.uptimeSeconds) }}</em></article
-            ><article
-              ><span
-                ><Icon
-                  name="server"
-                  :size="20" /></span
-              ><small>{{ tr("teamSpeakTarget") }}</small
-              ><strong>{{ overview.teamSpeak.target || "—" }}</strong
-              ><em>{{ targetStatusText }}</em></article
-            ><article
-              ><span
-                ><Icon
-                  name="users"
-                  :size="20" /></span
-              ><small>{{ tr("activeSessions") }}</small
-              ><strong>{{ overview.sessions.active }} / {{ overview.sessions.limit }}</strong
-              ><em>{{ tr("peakSessions", { count: overview.sessions.peak }) }}</em></article
-            ></div
-          >
-          <div class="admin-domain-grid">
-            <article class="overview-card admin-domain-card">
-              <header><div><h3><Icon name="waveform" :size="20" />{{ tr('adminWsGroup') }}</h3><p>{{ tr('adminWsManageLead') }}</p></div></header>
-              <div class="admin-domain-links">
-                <RouterLink to="/admin/server"><Icon name="server" :size="17" />{{ tr('adminInstanceSettings') }}</RouterLink>
-                <RouterLink to="/admin/operations"><Icon name="users" :size="17" />{{ tr('adminInstanceOperations') }}</RouterLink>
-                <RouterLink to="/admin/skins"><Icon name="compass" :size="17" />{{ tr('skinLibrary') }}</RouterLink>
-                <RouterLink to="/admin/sounds"><Icon name="volume" :size="17" />{{ tr('soundsTitle') }}</RouterLink>
-              </div>
+          <div class="metric-grid">
+            <article>
+              <span><Icon name="users" :size="17" /></span>
+              <small>{{ tr("activeSessions") }}</small>
+              <strong>{{ overview.sessions.active }} <small>/ {{ overview.sessions.limit }}</small></strong>
+              <em>{{ tr("gatewayRunning") }}</em>
             </article>
-            <article class="overview-card admin-domain-card">
-              <header><div><h3><Icon name="shield" :size="20" />{{ tr('adminTsGroup') }}<span class="admin-optional">{{ tr('adminOptional') }}</span></h3><p>{{ tr('adminTsManageLead') }}</p></div></header>
-              <div class="admin-capability-list"><span>{{ tr('tsAdminServerSettings') }}</span><span>{{ tr('tsAdminChannels') }}</span><span>{{ tr('tsAdminClients') }}</span><span>{{ tr('tsAdminBans') }}</span></div>
-              <RouterLink to="/admin/ts-admin" class="admin-domain-entry">{{ tr('adminTsEntry') }}<Icon name="chevron-right" :size="16" /></RouterLink>
+            <article>
+              <span><Icon name="activity" :size="17" /></span>
+              <small>{{ tr("overviewPeak") }}</small>
+              <strong>{{ overview.sessions.peak }}</strong>
+              <em>{{ tr("peakSessions", { count: overview.sessions.peak }) }}</em>
+            </article>
+            <article>
+              <span><Icon name="server" :size="17" /></span>
+              <small>{{ tr("latency") }}</small>
+              <strong>{{ overview.teamSpeak.latencyMs ?? "—" }} <small v-if="overview.teamSpeak.latencyMs != null">ms</small></strong>
+              <em :title="tr('lastTest') + ' · ' + formatDate(overview.teamSpeak.lastTestAt)">{{ targetStatusText }} · {{ formatDate(overview.teamSpeak.lastTestAt) }}</em>
+            </article>
+            <article>
+              <span><Icon name="clock" :size="17" /></span>
+              <small>{{ tr("overviewUptime") }}</small>
+              <strong :title="formatUptime(overview.gateway.uptimeSeconds)">{{ uptimeDisplay }}</strong>
+              <em>{{ tr("gateway") }} · {{ overview.gateway.version || "—" }}</em>
             </article>
           </div>
-          <div class="overview-columns"
-            ><article class="overview-card target-health-card"
-              ><header
-                ><div
-                  ><h3>{{ tr("targetHealth") }}</h3
-                  ><p>{{ tr("targetHealthLead") }}</p></div
-                ><RouterLink to="/admin/server">{{ tr("manage") }}</RouterLink></header
-              ><dl
-                ><div
-                  ><dt>{{ tr("status") }}</dt
-                  ><dd><i :class="overview.teamSpeak.status"></i>{{ targetStatusText }}</dd></div
-                ><div
-                  ><dt>{{ tr("lastTest") }}</dt
-                  ><dd>{{ formatDate(overview.teamSpeak.lastTestAt) }}</dd></div
-                ><div
-                  ><dt>{{ tr("latency") }}</dt
-                  ><dd>{{
-                    overview.teamSpeak.latencyMs == null
-                      ? "—"
-                      : `${overview.teamSpeak.latencyMs} ms`
-                  }}</dd></div
-                ></dl
-              ></article
-            ><article class="overview-card recent-events-card"
-              ><header
-                ><div
-                  ><h3>{{ tr("recentEvents") }}</h3
-                  ><p>{{ tr("recentEventsLead") }}</p></div
-                ></header
-              ><ul class="event-list"
-                ><li
-                  v-for="event in overview.recentEvents"
-                  :key="`${event.event}-${event.createdAt}`"
-                  ><span
-                    ><Icon
-                      name="check"
-                      :size="14" /></span
-                  ><div
-                    ><strong>{{ eventName(event.event) }}</strong
-                    ><small>{{ formatDate(event.createdAt) }}</small></div
-                  ></li
-                ><li
-                  v-if="!overview.recentEvents.length"
-                  class="empty-event"
-                  >{{ tr("noRecentEvents") }}</li
-                ></ul
-              ></article
-            ></div
-          >
+          <div class="overview-columns">
+            <article class="overview-card recent-events-card">
+              <header>
+                <div><h3>{{ tr("recentEvents") }}</h3><p>{{ tr("recentEventsLead") }}</p></div>
+                <RouterLink to="/admin/operations">{{ tr("manage") }} <Icon name="chevron-right" :size="14" /></RouterLink>
+              </header>
+              <ul class="event-list">
+                <li v-for="(event, index) in overview.recentEvents" :key="index + event.createdAt">
+                  <span :class="{ 'event-warning': event.event.includes('FAILED') }">
+                    <Icon :name="event.event.includes('FAILED') ? 'info' : event.event.includes('INVITE') ? 'users' : 'activity'" :size="16" />
+                  </span>
+                  <div><strong>{{ eventName(event.event) }}</strong><small>{{ formatDate(event.createdAt) }}</small></div>
+                </li>
+                <li v-if="!overview.recentEvents.length" class="empty-event">{{ tr("noRecentEvents") }}</li>
+              </ul>
+            </article>
+            <article class="overview-card quick-actions">
+              <header><div><h3>{{ tr('overviewActions') }}</h3><p>{{ tr('adminWsManageLead') }}</p></div></header>
+              <div class="admin-domain-links">
+                <RouterLink to="/admin/server"><Icon name="server" :size="17" />{{ tr('adminInstanceSettings') }}</RouterLink>
+                <RouterLink to="/admin/seo"><Icon name="search" :size="17" />{{ tr('seoTitle') }}</RouterLink>
+                <RouterLink to="/admin/branding"><Icon name="star" :size="17" />{{ tr('brandingTitle') }}</RouterLink>
+                <RouterLink to="/admin/operations"><Icon name="users" :size="17" />{{ tr('adminInstanceOperations') }}</RouterLink>
+                <RouterLink to="/admin/skins"><Icon name="compass" :size="17" />{{ tr('skinLibrary') }}</RouterLink>
+                <RouterLink to="/admin/plugins"><Icon name="grid" :size="17" />{{ pluginTranslations[language].store }}</RouterLink>
+                <RouterLink to="/admin/sounds"><Icon name="volume" :size="17" />{{ tr('soundsTitle') }}</RouterLink>
+                <RouterLink to="/admin/ts-admin" :title="tr('adminTsManageLead')"><Icon name="shield" :size="17" />{{ tr('tsAdminTitle') }} <small>{{ tr('adminOptional') }}</small></RouterLink>
+              </div>
+            </article>
+          </div>
         </section>
         <div
           v-if="webrtcPortNoticeOpen"
@@ -362,6 +330,10 @@ import { useAdminI18n } from "../composables/useAdminI18n.js";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import Icon from "../components/Icon.vue";
 import AdminServerSettings from "../components/admin/AdminServerSettings.vue";
+import AdminBranding from "../components/admin/AdminBranding.vue";
+import { useAdminBranding } from "../composables/useAdminBranding.js";
+import AdminSeo from "../components/admin/AdminSeo.vue";
+import { useAdminSeo } from "../composables/useAdminSeo.js";
 import AdminOperations from "../components/admin/AdminOperations.vue";
 import AdminSkins from "../components/admin/AdminSkins.vue";
 import AdminSounds from "../components/admin/AdminSounds.vue";
@@ -420,12 +392,19 @@ const confirmNewPassword = ref("");
 const welcomeLanguage = ref<SiteLanguage>("zh");
 const emptyOverview = () => ({ gateway: { version: "", uptimeSeconds: 0 }, teamSpeak: { target: "", status: "unknown", lastTestAt: null as string | null, latencyMs: null as number | null }, sessions: { active: 0, peak: 0, limit: 100 }, recentEvents: [] as Array<{ event: string; createdAt: string }>, legacyConfigImported: false });
 const overview = reactive(emptyOverview());
+const uptimeDisplay = computed(() => {
+  const minutes = Math.floor(overview.gateway.uptimeSeconds / 60);
+  const hours = Math.floor(minutes / 60);
+  return hours >= 24 ? `${Math.floor(hours / 24)}d ${hours % 24}h` : `${hours}h ${minutes % 60}m`;
+});
 const webrtcPortNoticeOpen = ref(false);
 const serverSettings = useAdminServerSettings({ api: adminApi, errorMessage, errorText, refreshOverview: loadOverview });
 const { serverForm, savedSettings, loadServerSettings } = serverSettings;
 const savedTsTarget = computed(() => splitTeamSpeakTarget(savedSettings.value?.target));
 const initialSection = computed(() => typeof route.query.section === "string" ? route.query.section : undefined);
 const currentScope = computed(() => route.path === "/admin/ts-admin" ? tr("adminTsGroup") : tr("adminWsGroup"));
+const adminBranding = useAdminBranding({ api: adminApi, tr, errorText });
+const adminSeo = useAdminSeo({ api: adminApi, tr, errorText });
 const adminOperations = useAdminOperations({ api: adminApi, errorMessage, errorText, tr, refreshOverview: loadOverview });
 const { loadOperations } = adminOperations;
 const adminSkins = useAdminSkins({ api: adminApi, tr });
@@ -437,7 +416,7 @@ const adminTsAdmin = useAdminTsAdmin({ api: adminApi, errorMessage, errorText, t
 const { loadSettings: loadTsAdminSettings } = adminTsAdmin;
 
 const passwordStrength = computed(() => Math.min(100, Math.max(8, newPassword.value.length * 5 + (/[\s\W]/.test(newPassword.value) ? 15 : 0))));
-const currentPageTitle = computed(() => route.path === "/admin/plugins" ? pluginTranslations[language.value].store : route.path === "/admin/server" ? tr('adminInstanceSettings') : route.path === "/admin/operations" ? tr('adminInstanceOperations') : route.path === "/admin/skins" ? tr('skinLibrary') : route.path === "/admin/sounds" ? tr('soundsTitle') : route.path === "/admin/ts-admin" ? tr('tsAdminTitle') : tr('overview'));
+const currentPageTitle = computed(() => route.path === "/admin/plugins" ? pluginTranslations[language.value].store : route.path === "/admin/server" ? tr('adminInstanceSettings') : route.path === "/admin/seo" ? tr('seoTitle') : route.path === "/admin/branding" ? tr('brandingTitle') : route.path === "/admin/operations" ? tr('adminInstanceOperations') : route.path === "/admin/skins" ? tr('skinLibrary') : route.path === "/admin/sounds" ? tr('soundsTitle') : route.path === "/admin/ts-admin" ? tr('tsAdminTitle') : tr('overview'));
 const targetStatusText = computed(() => overview.teamSpeak.status === "reachable" ? tr('reachable') : overview.teamSpeak.status === "unreachable" ? tr('unreachable') : tr('notTested'));
 const webrtcPortRangeText = computed(() => `${serverForm.webRtcUdpStart}–${serverForm.webRtcUdpEnd}`);
 
@@ -447,13 +426,17 @@ watch(() => route.path, (path, previous) => {
   errorMessage.value = "";
   pageRequests.cancel("overview");
   if (previous === "/admin/server") serverSettings.cancelRequests();
+  if (previous === "/admin/branding") adminBranding.reset();
+  if (previous === "/admin/seo") adminSeo.reset();
   if (previous === "/admin/operations") adminOperations.cancelRequests();
   if (previous === "/admin/skins") adminSkins.cancelRequests();
   if (previous === "/admin/sounds") adminSounds.cancelRequests();
   if (previous === "/admin/plugins") adminPlugins.cancelRequests();
   if (previous === "/admin/ts-admin") adminTsAdmin.cancelRequests();
-  if (screen.value !== "admin" || loading.value || submitting.value || loggingOut.value) return;
-  if (path === "/admin/operations") void loadOperations();
+  if (screen.value !== "admin" || (loading.value && path !== "/admin/seo" && path !== "/admin/branding") || submitting.value || loggingOut.value) return;
+  if (path === "/admin/branding") void adminBranding.load();
+  else if (path === "/admin/seo") void adminSeo.load();
+  else if (path === "/admin/operations") void loadOperations();
   else if (path === "/admin/skins") void loadSkinCatalog();
   else if (path === "/admin/sounds") void loadChannelSounds();
   else if (path === "/admin/plugins") void adminPlugins.load();
@@ -466,6 +449,8 @@ function cancelPendingWork() {
   pageRequests.reset();
   serverSettings.cancelRequests();
   adminOperations.cancelRequests();
+  adminSeo.cancelRequests();
+  adminBranding.cancelRequests();
   adminSkins.cancelRequests();
   adminSounds.cancelRequests();
   adminPlugins.cancelRequests();
@@ -477,6 +462,8 @@ function cancelPendingWork() {
 function resetPrivateState() {
   serverSettings.reset(); adminOperations.reset(); adminSkins.reset(); adminTsAdmin.reset();
   adminSounds.reset();
+  adminSeo.reset();
+  adminBranding.reset();
   adminPlugins.reset();
   Object.assign(overview, emptyOverview());
   loginPassword.value = ""; newPassword.value = ""; confirmNewPassword.value = "";
@@ -489,7 +476,9 @@ function report(error: unknown) {
 async function loadAdminData(request: { isCurrent(): boolean }) {
   await Promise.all([loadOverview(), loadServerSettings()]);
   if (!request.isCurrent()) return;
-  if (route.path === "/admin/operations") await loadOperations();
+  if (route.path === "/admin/branding") { if (!adminBranding.loading.value && !adminBranding.saved.value) void adminBranding.load(); }
+  else if (route.path === "/admin/seo") { if (!adminSeo.loading.value && !adminSeo.saved.value) void adminSeo.load(); }
+  else if (route.path === "/admin/operations") await loadOperations();
   else if (route.path === "/admin/skins") await loadSkinCatalog();
   else if (route.path === "/admin/sounds") await loadChannelSounds();
   else if (route.path === "/admin/plugins") await adminPlugins.load();

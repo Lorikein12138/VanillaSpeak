@@ -13,6 +13,7 @@ import { ChannelSoundStore, ChannelSoundStoreError } from "./channel-sound-store
 import {
   CHANNEL_SOUND_SLOTS, channelSoundSummary, isChannelSoundLanguage, isChannelSoundSlot,
 } from "../shared/channel-sounds.js";
+import { BRANDING_MAX_BYTES, isBrandingSlot } from "../shared/branding.js";
 import { createPluginAdminRouter } from "../plugins/admin-router.js";
 import type { PluginRegistry } from "../plugins/registry.js";
 import type { PluginStore } from "../plugins/store.js";
@@ -160,6 +161,33 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
 
   router.get("/server", (_request, response) => {
     response.json(options.service.getAdminSettings());
+  });
+
+  router.get("/seo", (_request, response) => {
+    response.json(options.service.getSeoSettings());
+  });
+
+  router.put("/seo", requireSameOrigin, requireCsrf(options.sessions), (request, response) => {
+    response.json({ ok: true, ...options.service.saveSeoSettings(request.body) });
+  });
+
+  router.get("/branding", (_request, response) => {
+    response.json(options.service.getBranding());
+  });
+
+  router.put("/branding/:slot", requireSameOriginBinary, requireCsrf(options.sessions),
+    expressRaw({ type: "application/octet-stream", limit: BRANDING_MAX_BYTES, inflate: false }),
+    requireAdmin(options.sessions, options.service), requireCsrf(options.sessions), (request, response) => {
+      const slot = request.params.slot;
+      if (!isBrandingSlot(slot)) throw new AdminInputError("INVALID_BRANDING_SLOT", "Invalid branding slot");
+      if (!Buffer.isBuffer(request.body)) throw new AdminInputError("INVALID_BRANDING_IMAGE", "Missing branding image");
+      response.json(options.service.updateBranding(slot, request.body));
+    });
+
+  router.delete("/branding/:slot", requireSameOrigin, requireCsrf(options.sessions), (request, response) => {
+    const slot = request.params.slot;
+    if (!isBrandingSlot(slot)) throw new AdminInputError("INVALID_BRANDING_SLOT", "Invalid branding slot");
+    response.json(options.service.resetBranding(slot));
   });
 
   router.get("/sounds", async (_request, response) => {
@@ -528,7 +556,17 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
     response.json({ ok: true });
   });
 
-  router.use((error: unknown, _request: Request, response: Response, _next: NextFunction) => {
+  router.use((error: unknown, request: Request, response: Response, _next: NextFunction) => {
+    if (request.method === "PUT" && /^\/branding\/[^/]+\/?$/i.test(request.path) && error && typeof error === "object" && "type" in error) {
+      if (error.type === "entity.too.large") {
+        response.status(413).json({ ok: false, code: "BRANDING_IMAGE_TOO_LARGE" });
+        return;
+      }
+      if (error.type === "encoding.unsupported") {
+        response.status(415).json({ ok: false, code: "BINARY_REQUIRED" });
+        return;
+      }
+    }
     sendAdminError(response, error);
   });
 

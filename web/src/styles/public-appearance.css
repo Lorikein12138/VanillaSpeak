@@ -108,7 +108,7 @@
   .default-desktop-workspace .voice-section {
     flex: 0 1 auto;
     min-height: min(4rem, 60%);
-    max-height: 60%;
+    max-height: none;
     margin-top: 0;
     padding-block: 0 12px;
     overflow-y: auto;
