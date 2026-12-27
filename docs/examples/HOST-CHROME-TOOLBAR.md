@@ -8,4 +8,4 @@ The grouped `host.recovery` slot uses `mode: "toolbar"`, `appearance: "icon"`, a
 
 Hide the anchor, restore it and check that the toolbar docks again. Press Ctrl+Alt+Shift+R (⌘+⌥+⇧+R on macOS) to open the full-text capsule and focus its first action. Press Escape to return to the controls for the current layout. Check narrow viewports and localized accessible names.
 
-See the [skin development guide](../SKIN_DEVELOPMENT.md#恢复工具栏与固定应用轨道) for separate built-in and library slots and the declarative app rail.
+See the [skin development guide](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.6/docs/SKIN_DEVELOPMENT.md) for separate built-in and library slots and the declarative app rail.

@@ -1,5 +1,5 @@
 import { PRODUCT_NAME } from "../../../src/shared/product.js";
-import { createRemotePlayback } from "../voice/remote-playback.js";
+import { createCompatPlayback } from "../voice/compat-playback.js";
 import { createMicrophoneTest } from "../voice/microphone-test.js";
 import { createMicrophoneCaptureFactory, type MicrophoneCapture, type MicrophoneProcessingSettings } from "../voice/microphone-capture.js";
 export type { MicrophoneProcessingSettings } from "../voice/microphone-capture.js";
@@ -33,6 +33,19 @@ import type { VoiceIceServer, VoiceIceTransportPolicy } from "../../../src/share
 import { hasVoiceTurnServer } from "../../../src/shared/voice-ice.js";
 import { createOpusUplink } from "../voice/opus-uplink.js";
 import { requestMediaBeforeAudioResume } from "../services/microphone-start.js";
+import {
+  classifyMicrophonePermissionFailure,
+  detectMicrophoneGuidanceTarget,
+  isMicrophonePermissionError,
+  queryMicrophonePermission,
+  requestMicrophonePermission,
+  shouldRecoverMicrophoneWithWebRtc,
+  watchMicrophonePermission,
+  type MicrophoneGuidanceTarget,
+  type MicrophonePermissionFailure,
+  type MicrophonePermissionState,
+} from "../voice/microphone-permission.js";
+export type { MicrophoneGuidanceTarget, MicrophonePermissionFailure, MicrophonePermissionState } from "../voice/microphone-permission.js";
 import { resolvePlatform, readPlatformSignals, type PlatformProfile } from "../services/platform-profile.js";
 import { evaluateBackgroundHealth, summarizeStats, type MediaCounters } from "../voice/background-health.js";
 import {
@@ -55,7 +68,7 @@ import type { ClientCommandPayloads, ClientCommandType } from "../../../src/shar
 export type { ScreenShareStreamDescription as ScreenShareStream, ScreenShareViewerDescription as ScreenShareViewer, ScreenSharePeerSignal as ScreenShareSignal } from "../../../src/shared/screen-share.js";
 export type { ChannelMember, ChannelInfo, ChatMessage, ServerEvent, VoiceAudioBridgeStats } from "../../../src/shared/voice-models.js";
 import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from "vue";
-import { loadLocalPreferences, saveLocalPreferences } from "../services/local-persistence.js";
+import { loadLocalPreferences, saveLocalPreferences, type VoiceTransportPreference } from "../services/local-persistence.js";
 
 export interface VoiceState {
   connected: boolean;
@@ -358,6 +371,14 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
   const storedVolumesByUid = reactive<Record<string, number>>({});
   let microphoneStartPromise: Promise<void> | null = null;
   let microphoneGeneration = 0;
+  // Microphone permission recovery: one in-flight retry/recovery at a time so
+  // double-clicks and permission-change events never start parallel prompts.
+  let permissionRecoveryPromise: Promise<boolean> | null = null;
+  let permissionPrimePromise: Promise<void> | null = null;
+  // After the connect-click probe was dismissed, the automatic getUserMedia
+  // that follows the WebSocket handshake must not pop a second prompt.
+  let suppressAutoPrompt = false;
+  let suppressedPermissionError: unknown = null;
 
   // WebRTC carries audio when the gateway advertises it. The bounded PCM
   // WebSocket path remains the compatibility fallback for older browsers and
@@ -431,6 +452,14 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
   const audioSinkRouter = createAudioSinkRouter();
   const outputDeviceSupported = ref(false);
   const audioPermission = ref<AudioPermission>("unknown");
+  const microphonePermissionState = ref<MicrophonePermissionState>("unknown");
+  const microphonePermissionFailure = ref<MicrophonePermissionFailure | null>(null);
+  const microphonePermissionRetryPending = ref(false);
+  const microphoneReady = ref(false);
+  const microphoneGuidanceTarget = computed<MicrophoneGuidanceTarget>(() => detectMicrophoneGuidanceTarget());
+  // True while the room is joined but speech is impossible because the
+  // microphone was never acquired (permission dismissed/blocked or no device).
+  const microphoneUnavailable = computed(() => state.connected && !microphoneReady.value && Boolean(state.microphoneError || microphonePermissionFailure.value));
   const microphoneProcessing = reactive<MicrophoneProcessingSettings>({
     echoCancellation: null,
     noiseSuppression: null,
@@ -505,7 +534,23 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
   let audioJitterMaxMs = 80;
   let audioFrameMs: 20 | 40 = 20;
   let audioUplinkCodecs: ("pcm" | "opus")[] = ["pcm"];
-  const remotePlayback = createRemotePlayback({
+  // Compatibility mode with downlink v4 uses a dedicated, receive-only voice
+  // WebSocket so control traffic and server-side batch timers never sit in the
+  // audio path. WebRTC sessions never open this socket.
+  let compatAudioSocket: WebSocket | null = null;
+  let compatAudioTicketTimer: number | null = null;
+  let compatAudioTicketPending = false;
+  let compatAudioDownlinkVersion = 0;
+  let compatAudioReconnectDelayMs = 1_000;
+  let compatAudioHeartbeatTimer: number | null = null;
+  let compatAudioPongTimer: number | null = null;
+  let compatAudioMissedPongs = 0;
+  const COMPAT_AUDIO_MIN_RECONNECT_MS = 1_000;
+  const COMPAT_AUDIO_MAX_RECONNECT_MS = 10_000;
+  const COMPAT_AUDIO_RECONNECT_JITTER = 0.2;
+  const COMPAT_AUDIO_HEARTBEAT_MS = 25_000;
+  const COMPAT_AUDIO_PONG_TIMEOUT_MS = 10_000;
+  const remotePlayback = createCompatPlayback({
     getContext: getAudioCtx,
     getVolume: clientId => (volumes[clientId] ?? 1) * effectiveOutputVolume(),
     onDecodeError: () => audioDiagnostics.count("decodeErrors"),
@@ -514,7 +559,14 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     maxBufferAheadMs: () => audioJitterMaxMs,
   });
   let webRtcStunServer = "";
-  let webRtcAvailable = false;
+  const voiceTransport = reactive({
+    preference: "auto" as VoiceTransportPreference,
+    webRtcAvailable: false,
+    setPreference: setVoiceTransportPreference,
+  });
+  const webRtcEnabled = computed(() => voiceTransport.webRtcAvailable && voiceTransport.preference !== "websocket");
+  let transportPreferenceTouched = false;
+  let preferredRetryUsed = false;
   let webRtcFailed = false;
   let voiceIceServers: VoiceIceServer[] = [];
   let voiceIceTransportPolicy: VoiceIceTransportPolicy = "all";
@@ -522,6 +574,21 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
   let voiceAutoRelayRetry = true;
   let webRtcRetryCount = 0;
   let webRtcRetryTimer: number | null = null;
+  function cancelWebRtcRetry(): void {
+    if (webRtcRetryTimer !== null) window.clearTimeout(webRtcRetryTimer);
+    webRtcRetryTimer = null;
+  }
+
+  function resumeCompatibilityAudio(): void {
+    backgroundCallAvailable.value = false;
+    backgroundCallActive.value = false;
+    backgroundInputFailed = false;
+    sendingAccompaniment = false;
+    if (!webRtcFailed) remotePlayback.clearAll();
+    resumeCompatibilityCapture();
+    if (compatAudioDownlinkVersion === 4 && !compatAudioSocket) requestCompatAudioTicket();
+  }
+
   const webrtc = createWebRtcTransport({
     stunServer: () => webRtcStunServer,
     iceServers: () => voiceIceServers,
@@ -561,17 +628,20 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     },
     onReady() {
       // An automatic relay retry succeeds while `webRtcFailed` is still false;
-      // compatibility playback has been running during the retry and must be
-      // stopped here as well, or WebRTC and WebSocket audio would mix.
-      const switchingFromCompatibility = webRtcFailed || webRtcRetryCount > 0;
+      // compatibility playback may have been running during either the retry or
+      // the initial negotiation and must always be stopped once WebRTC is ready.
       webRtcFailed = false;
       backgroundCallAvailable.value = true;
       state.webrtcReconnecting = false;
       webRtcRetryCount = 0;
-      if (webRtcRetryTimer !== null) window.clearTimeout(webRtcRetryTimer);
-      webRtcRetryTimer = null;
+      preferredRetryUsed = false;
+      cancelWebRtcRetry();
       stopCaptureGraph();
-      if (switchingFromCompatibility) remotePlayback.clearAll();
+      // WebRTC owns playback once ready, including when it wins during the
+      // initial negotiation window. Drop any compatibility socket/audio opened
+      // meanwhile so two downlinks cannot be mixed.
+      closeCompatAudioSocket();
+      remotePlayback.clearAll();
       clearAudioNotice("WEBRTC_FAILED");
       clearAudioNotice("WEBRTC_RETRYING");
       sessionTrace.record("webrtc.media", { state: "active" });
@@ -586,26 +656,23 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     },
     async onFailure(reason, isCurrent) {
       if (!isCurrent()) return;
-      backgroundCallAvailable.value = false;
-      backgroundCallActive.value = false;
-      backgroundInputFailed = false;
-      const switchingFromWebRtc = !webRtcFailed;
       const code = safeClientErrorCode(reason) || "WEBRTC_UNAVAILABLE";
+      const canRetry = code !== "WEBRTC_DISABLED" && code !== "WEBRTC_NO_RELAY";
       sessionTrace.record("webrtc.failed", { code });
-      if (switchingFromWebRtc) remotePlayback.clearAll();
-      resumeCompatibilityCapture();
+      resumeCompatibilityAudio();
       // Direct UDP through a tunnel often fails without an ICE failure event
       // that names the cause. If a TURN server is configured, make one
       // automatic relay-only attempt while compatibility audio keeps playing.
-      if (!webRtcFailed && webRtcRetryCount < 1 && voiceAutoRelayRetry
+      if (canRetry && !webRtcFailed && webRtcRetryCount < 1 && voiceAutoRelayRetry
         && voiceIceTransportPolicy !== "relay" && hasVoiceTurnServer(voiceIceServers)) {
         webRtcRetryCount++;
         voiceIceTransportPolicy = "relay";
         state.webrtcReconnecting = true;
         setAudioNotice("WEBRTC_RETRYING", "实时语音直连失败，正在通过 TURN 中继重试；兼容音频会继续播放");
         sessionTrace.record("webrtc.relay-retry", { code });
-        if (webRtcRetryTimer !== null) window.clearTimeout(webRtcRetryTimer);
+        cancelWebRtcRetry();
         webRtcRetryTimer = window.setTimeout(() => {
+          if (!isCurrent()) return;
           webRtcRetryTimer = null;
           const socket = ws.value;
           if (!state.connected || !socket || socket.readyState !== WebSocket.OPEN) return;
@@ -627,10 +694,19 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
       }
       webRtcFailed = true;
       state.webrtcReconnecting = false;
-      if (webRtcRetryTimer !== null) window.clearTimeout(webRtcRetryTimer);
-      webRtcRetryTimer = null;
+      cancelWebRtcRetry();
       clearAudioNotice("WEBRTC_RETRYING");
       setAudioNotice("WEBRTC_FAILED", webRtcFailureMessage(code));
+      // Prefer WebRTC gives a transient network failure one more chance after
+      // normal ICE/relay fallback. Keep both directions of WebSocket audio live.
+      if (canRetry && voiceTransport.preference === "webrtc" && !preferredRetryUsed) {
+        preferredRetryUsed = true;
+        webRtcRetryTimer = window.setTimeout(() => {
+          if (!isCurrent() || voiceTransport.preference !== "webrtc") return;
+          webRtcRetryTimer = null;
+          void reconnectWebRtc();
+        }, 10_000);
+      }
     },
     playback: {
       context: () => null,
@@ -964,6 +1040,9 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
   }
 
   const audioPreferencesReady = loadLocalPreferences().then((preferences) => {
+    if (!transportPreferenceTouched && (preferences.voiceTransport === "webrtc" || preferences.voiceTransport === "websocket")) {
+      voiceTransport.preference = preferences.voiceTransport;
+    }
     if (!inputDeviceTouched) {
       if (!selectedInputDeviceId.value) selectedInputDeviceId.value = preferences.preferredInputDeviceId ?? preferences.inputDeviceId ?? "";
       committedInputDeviceId = selectedInputDeviceId.value;
@@ -1036,7 +1115,7 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
 
   function getAudioCtx(): SinkAudioContext {
     if (!audioCtx) {
-      audioCtx = new AudioContext({ sampleRate: 48000 }) as SinkAudioContext;
+      audioCtx = new AudioContext({ sampleRate: 48000, latencyHint: "interactive" }) as SinkAudioContext;
       audioContextState.value = audioCtx.state;
       audioCtx.addEventListener("statechange", () => {
         if (audioCtx) {
@@ -1280,6 +1359,18 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
       workletSupported: audioWorkletSupported(ctx!),
     });
     try {
+      if (permissionPrimePromise) {
+        // The connect-click probe may still be waiting for the user's answer;
+        // let it settle so a dismissal can arm the suppression guard below
+        // instead of issuing a second automatic prompt mid-handshake.
+        await permissionPrimePromise;
+        assertCurrent();
+      }
+      if (suppressAutoPrompt && microphonePermissionFailure.value) {
+        // The user dismissed the connect-click prompt; wait for an explicit
+        // retry instead of popping a second browser prompt automatically.
+        throw suppressedPermissionError ?? new DOMException("Permission dismissed", "NotAllowedError");
+      }
       if (isNeuralDenoiseEngine(plan.engine)) {
         try {
           // Probe the model before asking for the microphone: if it loads, the
@@ -1303,6 +1394,10 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
       );
       assertCurrent();
       audioPermission.value = "granted";
+      microphonePermissionState.value = "granted";
+      microphonePermissionFailure.value = null;
+      suppressAutoPrompt = false;
+      suppressedPermissionError = null;
       factoryOwnsStream = true;
       nextCapture = await microphoneCaptureFactory.prepare({
         context: ctx!, stream: nextStream, signal: controller.signal, assertCurrent,
@@ -1316,6 +1411,7 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
       // previous stream, PCM route and WebRTC peer untouched.
       stopMicrophone(false);
       micStream = nextStream;
+      microphoneReady.value = true;
       microphoneCapture = nextCapture;
       backgroundCallInterrupted.value = false;
       sessionTrace.record("microphone.route", { native: false });
@@ -1332,7 +1428,25 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
         recordTrack(microphoneTrack.readyState);
         microphoneTrack.addEventListener("mute", () => recordTrack("mute"));
         microphoneTrack.addEventListener("unmute", () => recordTrack("unmute"));
-        microphoneTrack.addEventListener("ended", () => recordTrack("ended"));
+        microphoneTrack.addEventListener("ended", () => {
+          recordTrack("ended");
+          if (micStream !== nextStream || !state.connected) return;
+          // The same AudioContext drives the downlink worklet and accompaniment.
+          // Losing the input must not interrupt remote playback or a replacement input.
+          stopMicrophone(false);
+          const endedGeneration = microphoneGeneration;
+          void queryMicrophonePermission().then(permission => {
+            if (endedGeneration !== microphoneGeneration || micStream || !state.connected) return;
+            microphonePermissionState.value = permission;
+            if (permission === "denied" || permission === "prompt") {
+              audioPermission.value = "denied";
+              microphonePermissionFailure.value = permission === "denied" ? "blocked" : "dismissed";
+              sessionTrace.record("microphone.permission", { state: "track-ended", permission });
+            } else {
+              setMicrophoneError(new DOMException("Microphone track ended", "NotReadableError"));
+            }
+          });
+        });
       }
       Object.assign(microphoneProcessing, nextCapture.processing);
       sessionTrace.record("microphone.denoise", {
@@ -1354,8 +1468,17 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
       nextCapture?.dispose();
       if (!factoryOwnsStream) nextStream?.getTracks().forEach(track => track.stop());
       if (generation === microphoneGeneration && !(error instanceof CancelledMediaOperation)) {
-        if (error instanceof DOMException && ["NotAllowedError", "SecurityError"].includes(error.name)) audioPermission.value = "denied";
-        setMicrophoneError(error);
+        if (isMicrophonePermissionError(error)) {
+          audioPermission.value = "denied";
+          const failure = classifyMicrophonePermissionFailure(error, microphonePermissionState.value);
+          microphonePermissionFailure.value = failure;
+          sessionTrace.record("microphone.permission", { state: failure ?? "blocked", name: error instanceof Error ? error.name : "" });
+          setMicrophoneError(error);
+          refreshPermissionStateAfterFailure();
+        } else {
+          microphonePermissionFailure.value = null;
+          setMicrophoneError(error);
+        }
       }
       throw error;
     } finally {
@@ -1379,6 +1502,227 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
       microphoneStartPromise = pending;
     }
     await microphoneStartPromise;
+  }
+
+  // ---- Microphone permission recovery (dismissed / blocked / system / policy) ----
+
+  function isMicrophoneRetryCurrent(sequence: number): boolean {
+    return sequence === voiceConnection.generation && state.connected;
+  }
+
+  function refreshPermissionStateAfterFailure(): void {
+    const generation = microphoneGeneration;
+    void queryMicrophonePermission().then(queried => {
+      if (generation !== microphoneGeneration || queried === "unknown" || !microphonePermissionFailure.value) return;
+      microphonePermissionState.value = queried;
+      if (queried === "denied" && microphonePermissionFailure.value === "dismissed") {
+        microphonePermissionFailure.value = "blocked";
+      }
+    });
+  }
+
+  function recordMicrophonePermissionFailure(error: unknown, sequence: number): void {
+    if (!isMicrophoneRetryCurrent(sequence)) return;
+    const failure = classifyMicrophonePermissionFailure(error, microphonePermissionState.value);
+    if (!failure) return;
+    audioPermission.value = "denied";
+    microphonePermissionFailure.value = failure;
+    sessionTrace.record("microphone.permission", { state: failure, name: error instanceof Error ? error.name : "" });
+    setMicrophoneError(error);
+    refreshPermissionStateAfterFailure();
+  }
+
+  function handleMicrophoneRetryFailure(error: unknown, sequence: number): void {
+    if (error instanceof CancelledMediaOperation) return;
+    if (!isMicrophoneRetryCurrent(sequence)) return;
+    if (isMicrophonePermissionError(error)) {
+      recordMicrophonePermissionFailure(error, sequence);
+      return;
+    }
+    microphonePermissionFailure.value = null;
+    setMicrophoneError(error);
+  }
+
+  async function acquireMicrophoneForRetry(sequence: number): Promise<boolean> {
+    if (!isMicrophoneRetryCurrent(sequence)) return false;
+    const socket = ws.value;
+    const useWebRtc = shouldRecoverMicrophoneWithWebRtc({
+      webRtcAvailable: webRtcEnabled.value,
+      webRtcFailed,
+      peerConnectionSupported: typeof RTCPeerConnection !== "undefined",
+      socketOpen: socket !== null && socket.readyState === WebSocket.OPEN,
+    });
+    if (useWebRtc && socket) {
+      await startWebRtcTransport(sequence, socket);
+    } else {
+      await ensureMicrophone();
+    }
+    if (!isMicrophoneRetryCurrent(sequence)) return false;
+    return microphoneReady.value;
+  }
+
+  /**
+   * User-gesture retry: probes the permission with a transient getUserMedia
+   * synchronously (so the browser can show the prompt again), then acquires the
+   * microphone and rebuilds the WebRTC transport or compatibility capture.
+   * Never throws; resolves true when a live microphone is back.
+   */
+  function retryMicrophonePermission(): Promise<boolean> {
+    if (state.connected && microphoneReady.value && micStream?.getAudioTracks().some(track => track.readyState === "live")) {
+      microphonePermissionFailure.value = null;
+      return Promise.resolve(true);
+    }
+    if (!state.connected) return Promise.resolve(false);
+    if (permissionRecoveryPromise) return permissionRecoveryPromise;
+    if (microphoneStartPromise) {
+      // An acquisition (maybe the browser prompt from session start) is already
+      // in flight: observe it under the same single-flight/pending guard
+      // instead of opening a second request.
+      const pendingStart = microphoneStartPromise;
+      let promise!: Promise<boolean>;
+      promise = (async (): Promise<boolean> => {
+        microphonePermissionRetryPending.value = true;
+        try {
+          try {
+            await pendingStart;
+          } catch {
+            return false;
+          }
+          return state.connected && microphoneReady.value;
+        } finally {
+          if (permissionRecoveryPromise === promise) {
+            permissionRecoveryPromise = null;
+            microphonePermissionRetryPending.value = false;
+          }
+        }
+      })();
+      permissionRecoveryPromise = promise;
+      return promise;
+    }
+    const sequence = voiceConnection.generation;
+    suppressAutoPrompt = false;
+    suppressedPermissionError = null;
+    // Must stay the first asynchronous operation: browsers only show the
+    // permission prompt while the click's transient activation is alive.
+    const probe = requestMicrophonePermission();
+    let promise!: Promise<boolean>;
+    promise = (async (): Promise<boolean> => {
+      microphonePermissionRetryPending.value = true;
+      try {
+        try {
+          await probe;
+        } catch (error) {
+          handleMicrophoneRetryFailure(error, sequence);
+          return false;
+        }
+        if (!isMicrophoneRetryCurrent(sequence)) return false;
+        audioPermission.value = "granted";
+        microphonePermissionState.value = "granted";
+        microphonePermissionFailure.value = null;
+        suppressAutoPrompt = false;
+        suppressedPermissionError = null;
+        try {
+          const recovered = await acquireMicrophoneForRetry(sequence);
+          if (!recovered || !isMicrophoneRetryCurrent(sequence)) {
+            if (!recovered && isMicrophoneRetryCurrent(sequence) && !state.microphoneError) {
+              setMicrophoneError(new DOMException("Microphone is unavailable", "NotReadableError"));
+            }
+            return false;
+          }
+        } catch (error) {
+          handleMicrophoneRetryFailure(error, sequence);
+          return false;
+        }
+        microphonePermissionFailure.value = null;
+        sessionTrace.record("microphone.permission", { state: "recovered" });
+        return true;
+      } finally {
+        if (permissionRecoveryPromise === promise) {
+          permissionRecoveryPromise = null;
+          microphonePermissionRetryPending.value = false;
+        }
+      }
+    })();
+    permissionRecoveryPromise = promise;
+    return promise;
+  }
+
+  /** The user allowed the microphone in site settings: recover without another prompt. */
+  function recoverMicrophoneAfterGrant(): Promise<boolean> {
+    if (!state.connected || microphoneReady.value) return Promise.resolve(false);
+    if (permissionRecoveryPromise) return permissionRecoveryPromise;
+    const sequence = voiceConnection.generation;
+    // Permission is already granted in site settings, so any earlier
+    // connect-click dismissal must no longer suppress automatic acquisition.
+    suppressAutoPrompt = false;
+    suppressedPermissionError = null;
+    let promise!: Promise<boolean>;
+    promise = (async (): Promise<boolean> => {
+      microphonePermissionRetryPending.value = true;
+      try {
+        try {
+          const recovered = await acquireMicrophoneForRetry(sequence);
+          if (!recovered || !isMicrophoneRetryCurrent(sequence)) return false;
+        } catch (error) {
+          handleMicrophoneRetryFailure(error, sequence);
+          return false;
+        }
+        microphonePermissionFailure.value = null;
+        sessionTrace.record("microphone.permission", { state: "auto-recovered" });
+        return true;
+      } finally {
+        if (permissionRecoveryPromise === promise) {
+          permissionRecoveryPromise = null;
+          microphonePermissionRetryPending.value = false;
+        }
+      }
+    })();
+    permissionRecoveryPromise = promise;
+    return promise;
+  }
+
+  /**
+   * Probe the permission synchronously from the connect click. A successful
+   * probe lets the later getUserMedia after the handshake run without a prompt;
+   * a dismissed prompt suppresses that automatic request until an explicit retry.
+   */
+  function primeMicrophonePermission(): void {
+    if (audioPermission.value === "granted" || microphonePermissionState.value === "granted") {
+      microphonePermissionFailure.value = null;
+      suppressAutoPrompt = false;
+      suppressedPermissionError = null;
+      return;
+    }
+    if (permissionPrimePromise || permissionRecoveryPromise) return;
+    suppressAutoPrompt = false;
+    suppressedPermissionError = null;
+    const probe = requestMicrophonePermission();
+    let promise!: Promise<void>;
+    promise = (async () => {
+      try {
+        await probe;
+        if (permissionPrimePromise !== promise) return;
+        audioPermission.value = "granted";
+        microphonePermissionState.value = "granted";
+        microphonePermissionFailure.value = null;
+        suppressAutoPrompt = false;
+        suppressedPermissionError = null;
+        sessionTrace.record("microphone.permission", { state: "primed-granted" });
+      } catch (error) {
+        if (permissionPrimePromise !== promise || error instanceof CancelledMediaOperation) return;
+        const failure = classifyMicrophonePermissionFailure(error, microphonePermissionState.value);
+        if (!failure) return;
+        audioPermission.value = "denied";
+        microphonePermissionFailure.value = failure;
+        suppressedPermissionError = error;
+        suppressAutoPrompt = true;
+        sessionTrace.record("microphone.permission", { state: `primed-${failure}`, name: error instanceof Error ? error.name : "" });
+        refreshPermissionStateAfterFailure();
+      } finally {
+        if (permissionPrimePromise === promise) permissionPrimePromise = null;
+      }
+    })();
+    permissionPrimePromise = promise;
   }
 
   function voxGate(samples: Float32Array): boolean {
@@ -1412,6 +1756,7 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
   }
 
   async function startWebRtcTransport(sequence: number, socket: WebSocket): Promise<void> {
+    if (!webRtcEnabled.value) return;
     await webrtc.start({
       isCurrent: () => sequence === voiceConnection.generation && ws.value === socket
         && socket.readyState === WebSocket.OPEN && state.connected,
@@ -1449,6 +1794,7 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     backgroundCallInterrupted.value = false;
     webrtc.releaseInput();
     micStream = null;
+    microphoneReady.value = false;
     if (closeContext) {
       void audioCtx?.close().catch(() => undefined);
       audioCtx = null;
@@ -1474,12 +1820,13 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     const sequence = voiceConnection.generation;
     const socket = ws.value;
     const isCurrent = () => generation === inputDeviceGeneration && sequence === voiceConnection.generation;
-    const shouldRestartWebRtc = Boolean(webrtc.peer) && Boolean(ws.value);
     try {
       // Keep the current peer alive until the replacement microphone is ready.
       if (micStream) await startMicrophone();
       if (!isCurrent()) return;
-      if (shouldRestartWebRtc && socket) await startWebRtcTransport(sequence, socket);
+      // The transport can change while getUserMedia is pending. Rebind the peer
+      // that was using the retired capture, even if it started during the switch.
+      if (webrtc.peer && socket) await startWebRtcTransport(sequence, socket);
       if (!isCurrent()) return;
       await refreshAudioDevices();
       if (!isCurrent()) return;
@@ -1690,6 +2037,8 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     // Audio diagnostics belong to the previous session, never to the new one.
     clearMicrophoneError();
     clearAudioNotice();
+    permissionRecoveryPromise = null;
+    microphonePermissionRetryPending.value = false;
     state.connecting = true;
     state.reconnecting = false;
     state.reconnectAttempt = 0;
@@ -1923,6 +2272,16 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     voiceConnection.stop(() => releaseSessionResources(!preserveConnection));
     clearMicrophoneError();
     clearAudioNotice();
+    permissionRecoveryPromise = null;
+    microphonePermissionRetryPending.value = false;
+    if (!preserveConnection) {
+      // Leaving the room ends the previous session's permission conclusion;
+      // connect()/reconnect keep it so a just-shown prompt result survives.
+      permissionPrimePromise = null;
+      microphonePermissionFailure.value = null;
+      suppressAutoPrompt = false;
+      suppressedPermissionError = null;
+    }
     state.connected = false;
     state.connecting = false;
     state.reconnecting = false;
@@ -1956,8 +2315,8 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     microphoneTest.dispose();
     audioDiagnostics.reset();
     commands.clear(new Error("语音连接已关闭"));
-    if (webRtcRetryTimer !== null) window.clearTimeout(webRtcRetryTimer);
-    webRtcRetryTimer = null;
+    cancelWebRtcRetry();
+    preferredRetryUsed = false;
     webRtcRetryCount = 0;
     voiceAutoRelayRetry = true;
     voiceIceTransportPolicyBase = "all";
@@ -1974,8 +2333,10 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     callVisibilityGeneration++;
     sendingAccompaniment = false;
     callMediaSession.dispose();
-    remotePlayback.clearAll();
-    webRtcAvailable = false;
+    closeCompatAudioSocket();
+    compatAudioDownlinkVersion = 0;
+    remotePlayback.dispose();
+    voiceTransport.webRtcAvailable = false;
     webRtcFailed = false;
     state.webrtcReconnecting = false;
     voiceIceServers = [];
@@ -2027,7 +2388,7 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
         state.errorCode = "";
         state.channelSwitchedChannelId = "";
         state.tsClientId = Number(msg.tsClientId) || 0;
-        webRtcAvailable = msg.webrtcAvailable === true;
+        voiceTransport.webRtcAvailable = msg.webrtcAvailable === true && typeof RTCPeerConnection !== "undefined";
         state.webrtcReconnecting = false;
         clearAudioNotice("WEBRTC_FAILED");
         pluginSession.value = msg.pluginSession ?? "";
@@ -2036,9 +2397,9 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
         // as soon as the session is ready so a muted reconnect is visible to
         // native TeamSpeak users even before WebRTC negotiation completes.
         sendCmd("setMicrophoneMuted", { muted: microphoneMuted.value });
-        screenShare.setIceServers(msg.screenShareIceServers);
+        screenShare.setIceServers(msg.screenShareIceServers, msg.screenShareGateway === true);
         webRtcStunServer = msg.webRtcStunServer ?? "";
-        backgroundCallAvailable.value = msg.webrtcAvailable === true && typeof RTCPeerConnection !== "undefined";
+        backgroundCallAvailable.value = webRtcEnabled.value;
         sessionTrace.record("call.background", { automatic: true, available: backgroundCallAvailable.value });
         syncCallMediaSession();
         voiceIceServers = msg.voiceIceServers ?? [];
@@ -2046,8 +2407,8 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
         voiceIceTransportPolicyBase = voiceIceTransportPolicy;
         voiceAutoRelayRetry = msg.voiceRelayAutoRetry !== false;
         webRtcRetryCount = 0;
-        if (webRtcRetryTimer !== null) window.clearTimeout(webRtcRetryTimer);
-        webRtcRetryTimer = null;
+        cancelWebRtcRetry();
+        preferredRetryUsed = false;
         clearAudioNotice("WEBRTC_RETRYING");
         voiceProfile = msg.voiceProfile ?? "legacy";
         const adaptiveProfile = voiceProfile === "adaptive";
@@ -2058,7 +2419,16 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
         audioJitterMaxMs = adaptiveProfile ? (msg.audioJitterMaxMs ?? 300) : 80;
         audioFrameMs = 20;
         audioUplinkCodecs = adaptiveProfile ? (msg.audioUplinkCodecs ?? ["pcm"]) : ["pcm"];
-        if (adaptiveProfile && msg.audioDownlinkVersions?.includes(3)) {
+        compatAudioDownlinkVersion = 0;
+        compatAudioTicketPending = false;
+        closeCompatAudioSocket();
+        if (adaptiveProfile && msg.audioDownlinkVersions?.includes(4)) {
+          sendCmd("audioCaps", {
+            downlinkVersion: 4,
+            maxFrameMs: 20,
+            codecs: audioUplinkCodecs.includes("opus") ? ["pcm", "opus"] : ["pcm"],
+          });
+        } else if (adaptiveProfile && msg.audioDownlinkVersions?.includes(3)) {
           sendCmd("audioCaps", {
             downlinkVersion: 3,
             maxFrameMs: 40,
@@ -2078,14 +2448,7 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
           identityMaterial.value = msg.identity;
           if (lastConnection) lastConnection.identity = msg.identity;
         }
-        if (wasReconnecting) {
-          const start = msg.webrtcAvailable === true && typeof RTCPeerConnection !== "undefined"
-            ? (ws.value ? startWebRtcTransport(voiceConnection.generation, ws.value) : Promise.resolve())
-            : ensureMicrophone();
-          // A failed microphone must not look like a failed connection: record it
-          // as an audio diagnostic so the room stays visible with a clear reason.
-          start.catch((error: unknown) => { setMicrophoneError(error); });
-        } else if (msg.webrtcAvailable === true && typeof RTCPeerConnection !== "undefined" && ws.value) {
+        if (webRtcEnabled.value && ws.value) {
           void startWebRtcTransport(voiceConnection.generation, ws.value).catch((error: unknown) => { setMicrophoneError(error); });
         } else {
           void ensureMicrophone().catch((error: unknown) => { setMicrophoneError(error); });
@@ -2093,11 +2456,11 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
         screenShare.refreshStreams();
         startGatewayHeartbeat();
         break;
-      case "channelSwitched":
-        state.channelSwitchedChannelId = typeof msg.channelId === "string" || typeof msg.channelId === "number" ? String(msg.channelId) : "";
-        state.error = "";
-        state.errorCode = "";
+      case "channelSwitched": {
+        const channelId = String(msg.channelId);
+        if (commands.settle(msg.requestId ?? "", undefined, channelId)) state.channelSwitchedChannelId = channelId;
         break;
+      }
       case "audioConfig": {
         audioFrameMs = msg.frameMs === 40 ? 40 : 20;
         audioFrameSamples = audioFrameMs * 48;
@@ -2105,6 +2468,18 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
         maxAudioBufferedBytes = audioFrameBytes * maxAudioBufferedFrames;
         audioJitterMaxMs = msg.jitterMaxMs;
         audioUplinkCodecs = msg.uplinkCodecs;
+        compatAudioDownlinkVersion = msg.downlinkVersion;
+        if (msg.downlinkVersion !== 4) closeCompatAudioSocket();
+        else if (!compatAudioSocket) requestCompatAudioTicket();
+        break;
+      }
+      case "compatDownlinkTicket": {
+        // A response may arrive after a timeout, downgrade or WebRTC takeover.
+        if (!compatAudioTicketPending) break;
+        clearCompatAudioTicket();
+        if (compatAudioDownlinkVersion === 4 && !webRtcCarriesAudio() && !compatAudioSocket) {
+          openCompatAudioSocket(msg.ticket);
+        }
         break;
       }
       case "audioStats": {
@@ -2171,10 +2546,10 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
         applyWhisperState(msg.targetIds, msg.active);
         break;
       case "webrtcAnswer":
-        void webrtc.applyAnswer(msg.payload?.sdp);
+        void webrtc.applyAnswer(msg.payload?.sdp, msg.requestId);
         break;
       case "webrtcError":
-        if (ws.value) void webrtc.fail(safeClientErrorCode(msg.code) || "WEBRTC_NEGOTIATION_FAILED");
+        if (ws.value) void webrtc.fail(safeClientErrorCode(msg.code) || "WEBRTC_NEGOTIATION_FAILED", msg.requestId);
         break;
       case "audioError": {
         // The gateway could not encode our microphone audio (for example its Opus
@@ -2254,6 +2629,158 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     remotePlayback.play(clientId, codec, data.slice(3));
   }
 
+  function clearCompatAudioHeartbeat(): void {
+    if (compatAudioHeartbeatTimer !== null) {
+      window.clearTimeout(compatAudioHeartbeatTimer);
+      compatAudioHeartbeatTimer = null;
+    }
+    if (compatAudioPongTimer !== null) {
+      window.clearTimeout(compatAudioPongTimer);
+      compatAudioPongTimer = null;
+    }
+    compatAudioMissedPongs = 0;
+  }
+
+  function startCompatAudioHeartbeat(socket: WebSocket): void {
+    clearCompatAudioHeartbeat();
+    const schedule = () => {
+      compatAudioHeartbeatTimer = window.setTimeout(() => {
+        compatAudioHeartbeatTimer = null;
+        if (compatAudioSocket !== socket || socket.readyState !== WebSocket.OPEN) return;
+        try {
+          socket.send(JSON.stringify({ type: "ping" }));
+        } catch {
+          // A failed send means the socket is no longer usable; closing lets
+          // onclose drive reconnect instead of silently stopping the heartbeat.
+          try { socket.close(4000, "compat heartbeat send failed"); } catch { /* close drives recovery */ }
+          return;
+        }
+        if (compatAudioPongTimer !== null) window.clearTimeout(compatAudioPongTimer);
+        compatAudioPongTimer = window.setTimeout(() => {
+          compatAudioPongTimer = null;
+          if (compatAudioSocket !== socket) return;
+          compatAudioMissedPongs += 1;
+          // A single lost pong can be tunnel or event-loop jitter; only two
+          // consecutive unanswered heartbeat cycles justify rebuilding.
+          if (compatAudioMissedPongs < 2) return;
+          compatAudioMissedPongs = 0;
+          try { socket.close(4000, "compat heartbeat timeout"); } catch { /* close drives recovery */ }
+        }, COMPAT_AUDIO_PONG_TIMEOUT_MS);
+        schedule();
+      }, COMPAT_AUDIO_HEARTBEAT_MS);
+    };
+    schedule();
+  }
+
+  function clearCompatAudioTicket(): void {
+    if (compatAudioTicketTimer !== null) {
+      window.clearTimeout(compatAudioTicketTimer);
+      compatAudioTicketTimer = null;
+    }
+    compatAudioTicketPending = false;
+  }
+
+  function closeCompatAudioSocket(): void {
+    clearCompatAudioTicket();
+    clearCompatAudioHeartbeat();
+    compatAudioReconnectDelayMs = COMPAT_AUDIO_MIN_RECONNECT_MS;
+    const socket = compatAudioSocket;
+    compatAudioSocket = null;
+    if (socket) {
+      try { socket.close(1000, "compat downlink closed"); } catch { /* already closed */ }
+    }
+  }
+
+  function requestCompatAudioTicket(): void {
+    const socket = ws.value;
+    if (compatAudioTicketPending || compatAudioSocket || webRtcCarriesAudio() || !state.connected || voiceProfile !== "adaptive"
+      || compatAudioDownlinkVersion !== 4 || !socket || socket.readyState !== WebSocket.OPEN) return;
+    compatAudioTicketPending = true;
+    sendCmd("compatDownlinkTicket", {});
+    // Do not wedge the retry if the ticket response never arrives.
+    if (compatAudioTicketTimer !== null) window.clearTimeout(compatAudioTicketTimer);
+    compatAudioTicketTimer = window.setTimeout(() => {
+      compatAudioTicketTimer = null;
+      compatAudioTicketPending = false;
+      if (state.connected && voiceProfile === "adaptive" && compatAudioDownlinkVersion === 4 && !compatAudioSocket) {
+        requestCompatAudioTicket();
+      }
+    }, 2_000);
+  }
+
+  function scheduleCompatAudioReconnect(): void {
+    if (compatAudioTicketTimer !== null) return;
+    const delay = Math.min(COMPAT_AUDIO_MAX_RECONNECT_MS, Math.round(compatAudioReconnectDelayMs * (1 + Math.random() * COMPAT_AUDIO_RECONNECT_JITTER)));
+    compatAudioReconnectDelayMs = Math.min(COMPAT_AUDIO_MAX_RECONNECT_MS, compatAudioReconnectDelayMs * 2);
+    compatAudioTicketTimer = window.setTimeout(() => {
+      compatAudioTicketTimer = null;
+      if (state.connected && voiceProfile === "adaptive" && compatAudioDownlinkVersion === 4 && !compatAudioSocket) {
+        requestCompatAudioTicket();
+      }
+    }, delay);
+  }
+
+  function openCompatAudioSocket(ticket: string): void {
+    const base = ws.value?.url;
+    if (!base) return;
+    let endpoint: URL;
+    try {
+      endpoint = new URL(base);
+      endpoint.pathname = "/ws/compat-audio";
+      endpoint.search = "";
+      endpoint.hash = "";
+      endpoint.searchParams.set("ticket", ticket);
+    } catch {
+      return;
+    }
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(endpoint.toString());
+    } catch {
+      scheduleCompatAudioReconnect();
+      return;
+    }
+    socket.binaryType = "arraybuffer";
+    compatAudioSocket = socket;
+    socket.onopen = () => {
+      if (compatAudioSocket !== socket) return;
+      compatAudioReconnectDelayMs = COMPAT_AUDIO_MIN_RECONNECT_MS;
+      startCompatAudioHeartbeat(socket);
+    };
+    socket.onmessage = event => {
+      if (compatAudioSocket !== socket) return;
+      const payload = event.data;
+      if (payload instanceof ArrayBuffer) handleAudioFrame(new Uint8Array(payload));
+      else if (ArrayBuffer.isView(payload)) {
+        handleAudioFrame(new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength));
+      } else if (typeof payload === "string") {
+        try {
+          const message = JSON.parse(payload) as { type?: unknown };
+          if (message?.type === "pong") {
+            if (compatAudioPongTimer !== null) {
+              window.clearTimeout(compatAudioPongTimer);
+              compatAudioPongTimer = null;
+            }
+            compatAudioMissedPongs = 0;
+          }
+        } catch { /* ignore non-control messages */ }
+      }
+    };
+    socket.onclose = event => {
+      if (compatAudioSocket !== socket) return;
+      compatAudioSocket = null;
+      clearCompatAudioHeartbeat();
+      // A delayed WEBRTC_ACTIVE close can belong to an earlier peer. Keep
+      // the fallback alive until the current peer actually carries audio.
+      if (event.code === 4009 && webRtcCarriesAudio()) return;
+      if (event.code === 4003 || event.code === 4004) return;
+      if (state.connected && voiceProfile === "adaptive" && compatAudioDownlinkVersion === 4) {
+        scheduleCompatAudioReconnect();
+      }
+    };
+    socket.onerror = () => { /* close drives recovery */ };
+  }
+
   function sendCmd<K extends ClientCommandType>(type: K, payload: ClientCommandPayloads[K]): void {
     commands.send(type, payload);
   }
@@ -2270,11 +2797,14 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     return commands.sendAndWait(type, payload, timeoutMs);
   }
 
-  function switchChannel(channelId: string, password = ""): void {
+  function switchChannel(channelId: string, password = ""): Promise<void> {
+    if (!state.connected || ws.value?.readyState !== WebSocket.OPEN) {
+      return Promise.reject(Object.assign(new Error(protocolErrorMessage("SESSION_NOT_READY", "")), { code: "SESSION_NOT_READY" }));
+    }
     state.error = "";
     state.errorCode = "";
     state.channelSwitchedChannelId = "";
-    sendCmd("switchChannel", { channelId, ...(password ? { password } : {}) });
+    return sendCommandAndWait("switchChannel", { channelId, ...(password ? { password } : {}) });
   }
 
   function moveClient(clientId: number, channelId: string, password = ""): Promise<void> {
@@ -2363,10 +2893,35 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     connect(lastConnection.target, lastConnection.channel, lastConnection.nickname, lastConnection.serverPassword, lastConnection.rememberIdentity ? identityMaterial.value || lastConnection.identity : "", lastConnection.rememberIdentity, lastConnection.invited ? inviteToken : "", lastConnection.accelerated, lastConnection.accelerationRelayId);
   }
 
+  function setVoiceTransportPreference(preference: VoiceTransportPreference): void {
+    if (preference !== "auto" && preference !== "webrtc" && preference !== "websocket") return;
+    if (voiceTransport.preference === preference) return;
+    transportPreferenceTouched = true;
+    const previous = voiceTransport.preference;
+    voiceTransport.preference = preference;
+    void saveLocalPreferences({ schemaVersion: 1, voiceTransport: preference });
+    preferredRetryUsed = false;
+    sessionTrace.record("audio.transport.preference", { preference });
+    if (!state.connected || !voiceTransport.webRtcAvailable) return;
+    if (preference === "websocket") {
+      cancelWebRtcRetry();
+      webrtc.stop(true);
+      state.webrtcReconnecting = false;
+      clearAudioNotice("WEBRTC_FAILED");
+      clearAudioNotice("WEBRTC_RETRYING");
+      resumeCompatibilityAudio();
+      webRtcFailed = false;
+      return;
+    }
+    if (preference === "auto" && webRtcFailed) cancelWebRtcRetry();
+    if (previous === "websocket" || (preference === "webrtc" && webRtcFailed)) void reconnectWebRtc();
+  }
+
   async function reconnectWebRtc(): Promise<void> {
     const socket = ws.value;
+    if (voiceTransport.preference === "websocket") return;
     if (state.webrtcReconnecting || !state.connected || !socket || socket.readyState !== WebSocket.OPEN) return;
-    if (!webRtcAvailable || typeof RTCPeerConnection === "undefined") {
+    if (!voiceTransport.webRtcAvailable || typeof RTCPeerConnection === "undefined") {
       webRtcFailed = true;
       resumeCompatibilityCapture();
       setAudioNotice("WEBRTC_FAILED", webRtcFailureMessage("WEBRTC_UNAVAILABLE"));
@@ -2378,8 +2933,7 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     // of inheriting the previous automatic relay attempt.
     voiceIceTransportPolicy = voiceIceTransportPolicyBase;
     webRtcRetryCount = 0;
-    if (webRtcRetryTimer !== null) window.clearTimeout(webRtcRetryTimer);
-    webRtcRetryTimer = null;
+    cancelWebRtcRetry();
     clearMicrophoneError();
     if (webRtcFailed) resumeCompatibilityCapture();
     try {
@@ -2391,13 +2945,19 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     }
   }
 
+  function syncMicrophoneGain(): void {
+    const gain = microphoneMuted.value ? 0 : inputVolume.value;
+    // A track disabled by the native WebRTC route can outlive its peer.
+    micStream?.getAudioTracks().forEach(track => { track.enabled = gain > 0; });
+    webrtc.input?.setVolume(gain);
+  }
+
   function setMicrophoneMuted(muted: boolean): void {
     microphoneMuted.value = muted;
     voxAttack = 0;
     voxRelease = 0;
     accumLen = 0;
-    if (webrtc.peer) micStream?.getAudioTracks().forEach((track) => { track.enabled = !muted; });
-    webrtc.input?.setVolume(muted ? 0 : inputVolume.value);
+    syncMicrophoneGain();
     sendCmd("setMicrophoneMuted", { muted });
     if (muted && state.tsClientId) clearSpeaking(state.tsClientId);
     void saveAudioPreferences();
@@ -2472,7 +3032,7 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
   function setInputVolume(volume: number): void {
     inputVolume.value = Math.max(0, Math.min(1, volume));
     microphoneCapture?.setVolume(inputVolume.value);
-    webrtc.input?.setVolume(microphoneMuted.value ? 0 : inputVolume.value);
+    syncMicrophoneGain();
     void saveAudioPreferences();
   }
 
@@ -2551,13 +3111,29 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     void saveAudioPreferences();
   }
 
-  onScopeDispose(() => {
-    disconnect();
-    sessionTrace.dispose();
+  const stopMicrophonePermissionWatch = watchMicrophonePermission(permission => {
+    microphonePermissionState.value = permission;
+    if (permission === "denied" && microphonePermissionFailure.value === "dismissed") {
+      microphonePermissionFailure.value = "blocked";
+    }
+    // Permission can change while a join ticket or the handshake is pending.
+    // Let normal session startup acquire the mic in that case.
+    if (permission === "granted" && microphonePermissionFailure.value !== "policy") {
+      suppressAutoPrompt = false;
+      suppressedPermissionError = null;
+    }
+    if (permission === "granted" && state.connected && !microphoneReady.value
+      && microphonePermissionFailure.value && microphonePermissionFailure.value !== "policy"
+      && !permissionRecoveryPromise && !permissionPrimePromise && !microphoneStartPromise) {
+      void recoverMicrophoneAfterGrant();
+    }
   });
+
+  onScopeDispose(() => { stopMicrophonePermissionWatch(); disconnect(); sessionTrace.dispose(); });
 
   return {
     pluginSession,
+    voiceTransport,
     ...screenShare.api,
     ws,
     state,
@@ -2590,6 +3166,12 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     selectedOutputDeviceId,
     outputDeviceSupported,
     audioPermission,
+    microphonePermissionState,
+    microphonePermissionFailure,
+    microphonePermissionRetryPending,
+    microphoneReady,
+    microphoneUnavailable,
+    microphoneGuidanceTarget,
     microphoneProcessing,
     audioContextState,
     identityMaterial,
@@ -2641,6 +3223,8 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
     setWhisperActive,
     setMicrophoneMuted,
     ensureMicrophone,
+    retryMicrophonePermission,
+    primeMicrophonePermission,
     startAccompaniment,
     stopAccompaniment,
     checkSupport,

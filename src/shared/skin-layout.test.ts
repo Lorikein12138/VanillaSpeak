@@ -192,10 +192,14 @@ test("registered components carry accessibility, responsive, purpose, and data-s
   assert.equal(SKIN_LAYOUT_COMPONENTS.find((component) => component.id === "home.connect")?.minTouchTarget, 44);
   assert.equal(SKIN_LAYOUT_COMPONENTS.find((component) => component.id === "control.range")?.minTouchTarget, 44);
   assert.equal(SKIN_LAYOUT_COMPONENTS.find((component) => component.id === "control.checkbox")?.minTouchTarget, 44);
+  const transportMode = getSkinLayoutComponent("voice.performance.transport-mode", "voice");
+  assert.equal(transportMode?.purpose, "host-action");
+  assert.equal(transportMode?.minTouchTarget, 44);
   assert.equal(SKIN_LAYOUT_COMPONENTS.find((component) => component.id === "home.feature")?.category, "optional");
   assert.equal(SKIN_LAYOUT_COMPONENTS.find((component) => component.id === "home.security-note")?.category, "trusted-chrome");
   assert.equal(SKIN_LAYOUT_COMPONENTS.find((component) => component.id === "home.identity-import.security")?.dataSensitivity, "identity");
   assert.equal(SKIN_LAYOUT_COMPONENTS.find((component) => component.id === "demo.voice-card")?.minTouchTarget, 44);
+  assert.equal(getSkinLayoutComponent("voice.mobile-plugin-library", "voice")?.purpose, "host-action");
 });
 
 test("trusted host components cannot be changed through a nested generic control", () => {

@@ -83,6 +83,20 @@
           ></div
         ></div
       >
+      <div v-show="activeTab === 'status'" class="voice-transport-field">
+        <label>
+          <span>{{ t("voiceTransportMode") }}</span>
+          <select
+            v-model="transportMode"
+            data-ws-part="voice.performance.transport-mode"
+          >
+            <option value="auto">{{ t("voiceTransportAuto") }}</option>
+            <option value="webrtc">{{ t("voiceTransportPreferWebRTC") }}</option>
+            <option value="websocket">{{ t("voiceTransportCompat") }}</option>
+          </select>
+        </label>
+        <small role="status">{{ transportHint }}</small>
+      </div>
       <div
         v-show="activeTab === 'metrics'"
         class="performance-metrics voice-audio-metrics"
@@ -202,16 +216,17 @@
         >
         <div
           v-for="peer in screenShareWebRtcStats.peers"
-          :key="peer.peerId"
+          :key="peer.role + peer.peerId"
           class="webrtc-stats-peer"
         >
           <div class="webrtc-stats-peer-heading"
             ><strong>{{
-              peer.direction === "outbound" ? t("screenShareSending") : t("screenShareReceiving")
+              peer.role === "helper" ? t("screenShareViaHelper") : peer.direction === "outbound" ? t("screenShareSending") : t("screenShareReceiving")
             }}</strong
             ><small>{{ peer.connectionState }} · {{ peer.candidateType ?? "—" }}</small></div
           >
           <div class="webrtc-stats-values"
+            ><span v-if="peer.width && peer.height">{{ peer.width }} × {{ peer.height }}</span
             ><span>{{ peer.frameRate == null ? "—" : `${peer.frameRate.toFixed(1)} FPS` }}</span
             ><span>{{
               peer.bitrateKbps == null ? "—" : `${Math.round(peer.bitrateKbps)} kbps`
@@ -296,14 +311,31 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Icon from "../Icon.vue";
 import type { useWebClientPerformance } from "../../composables/useWebClientPerformance.js";
-import type { ScreenShareWebRtcStats } from "../../composables/useVoiceWebSocket.js";
+import type { ScreenShareWebRtcStats, useVoiceWebSocket } from "../../composables/useVoiceWebSocket.js";
 import type { VoiceTraceEvent } from "../../voice/session-trace.js";
-const props = defineProps<{ model: ReturnType<typeof useWebClientPerformance>; screenShareWebRtcStats: ScreenShareWebRtcStats; showScreenShare?: boolean; t: (key: string) => string }>();
+const props = defineProps<{
+  model: ReturnType<typeof useWebClientPerformance> & { transport: ReturnType<typeof useVoiceWebSocket>["voiceTransport"] };
+  screenShareWebRtcStats: ScreenShareWebRtcStats;
+  showScreenShare?: boolean;
+  t: (key: string) => string;
+}>();
 const showScreenShare = props.showScreenShare !== false;
 const { panelOpen: performancePanelOpen, running: performanceRunning, stats: performanceStats, traceEvents, togglePanel: togglePerformancePanel, refresh: refreshPerformanceProbe, exportTrace } = props.model;
 const root = ref<HTMLElement | null>(null);
 const trigger = ref<HTMLButtonElement | null>(null);
 const t = props.t;
+const transportMode = computed({
+  get: () => props.model.transport.preference,
+  set: value => {
+    props.model.transport.setPreference(value);
+    refreshPerformanceProbe();
+  },
+});
+const transportHint = computed(() => {
+  if (transportMode.value === "websocket") return t("voiceTransportCompatHint");
+  if (!props.model.transport.webRtcAvailable && performanceStats.value.ready) return t("voiceTransportUnavailable");
+  return t(transportMode.value === "webrtc" ? "voiceTransportPreferHint" : "voiceTransportAutoHint");
+});
 const voiceHealthLabel = computed(() => t(({ disconnected: "voiceHealthDisconnected", sampling: "voiceHealthSampling", connecting: "voiceHealthConnecting", warning: "voiceHealthWarning", active: "voiceHealthActive", quiet: "voiceHealthQuiet" } as const)[performanceStats.value.health]));
 const voiceTransportLabel = computed(() => t(({ webrtc: "voiceTransportWebRTC", websocket: "voiceTransportWebSocket", negotiating: "voiceTransportNegotiating", disconnected: "voiceTransportDisconnected" } as const)[performanceStats.value.transport]));
 const voicePlaybackLabel = computed(() => t(({ playing: "voicePlaybackReady", paused: "voicePlaybackPaused", unavailable: "voicePlaybackUnavailable" } as const)[performanceStats.value.playbackState ?? "unavailable"]));

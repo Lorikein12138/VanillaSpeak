@@ -56,7 +56,7 @@ function fixture(webRtc = { enabled: true } as import("./webrtc-audio.js").WebRt
   type Entry = typeof entry;
   const bridge = instance as unknown as {
     entries: Map<string, Entry>;
-    handleWebRtcOffer(entry: Entry, offer: WebRtcSessionDescription, send: (message: ServerMessage) => void): Promise<void>;
+    handleWebRtcOffer(entry: Entry, offer: WebRtcSessionDescription, send: (message: ServerMessage) => void, requestId?: string): Promise<void>;
     stopWebRtc(entry: Entry): Promise<void>;
   };
   bridge.entries.set(entry.id, entry);
@@ -67,9 +67,20 @@ function fixture(webRtc = { enabled: true } as import("./webrtc-audio.js").WebRt
     peer: () => entry.webrtc, whisperTargets: () => null, sendJson: message => messages.push(message),
     pacing: false,
   }, { encode: frame => frame, dispose() {} });
-  const offer = (sdp: string) => bridge.handleWebRtcOffer(entry, { type: "offer", sdp }, message => messages.push(message));
+  const offer = (sdp: string, requestId?: string) => bridge.handleWebRtcOffer(entry, { type: "offer", sdp }, message => messages.push(message), requestId);
   return { bridge, entry, peers, messages, offer, forwarded: () => forwarded, configure: (callback: typeof configurePeer) => { configurePeer = callback; } };
 }
+
+test("voice negotiation echoes the offer request ID on success and failure", async () => {
+  const f = fixture();
+  await f.offer("first", "rtc-1");
+  f.configure(() => { throw new Error("codec unavailable"); });
+  await f.offer("second", "rtc-2");
+  assert.deepEqual(f.messages, [
+    { type: "webrtcAnswer", requestId: "rtc-1", payload: { sdp: { type: "answer", sdp: "first" } } },
+    { type: "webrtcError", requestId: "rtc-2", code: "WEBRTC_NEGOTIATION_FAILED" },
+  ]);
+});
 
 test("an offer waiting on the SDK cannot create a peer after its session is removed", async () => {
   const f = fixture();
@@ -321,6 +332,22 @@ test("X-Real-IP is used only for a trusted single-hop proxy", () => {
     resolveClientIp(ipRequest("127.0.0.1", { "x-real-ip": "198.51.100.4", "x-forwarded-for": "203.0.113.9" }), trusted),
     "203.0.113.9",
     "the appended chain wins over the single-value header",
+  );
+});
+
+test("a trusted Cloudflare tunnel may expose the client only via CF-Connecting-IP", () => {
+  const trusted = createTrustedProxies(["127.0.0.1"]);
+  assert.equal(resolveClientIp(ipRequest("127.0.0.1", { "cf-connecting-ip": "203.0.113.9" }), trusted), "203.0.113.9");
+  assert.equal(resolveClientIp(ipRequest("192.0.2.7", { "cf-connecting-ip": "203.0.113.9" }), trusted), "192.0.2.7");
+  assert.equal(
+    resolveClientIp(ipRequest("127.0.0.1", { "cf-connecting-ip": "203.0.113.9", "x-real-ip": "198.51.100.4" }), trusted),
+    "198.51.100.4",
+    "X-Real-IP keeps precedence when both headers are present",
+  );
+  assert.equal(
+    resolveClientIp(ipRequest("127.0.0.1", { "cf-connecting-ip": "203.0.113.9" }), trusted, false),
+    "127.0.0.1",
+    "direct-dns ignores CF-Connecting-IP even from a trusted proxy",
   );
 });
 

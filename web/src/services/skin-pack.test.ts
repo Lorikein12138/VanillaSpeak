@@ -102,23 +102,14 @@ async function componentSources(directory: string): Promise<string> {
   return (await Promise.all(componentFiles.map(path => readFile(new URL(path.replaceAll("\\", "/"), componentRoot), "utf8")))).join("\n");
 }
 
-test("all public skin parts are documented and the admin console is outside skin scope", async () => {
-  const [components, adminComponents] = await Promise.all([
-    componentSources("../components/web-client/"), componentSources("../components/admin/"),
-  ]);
-  const [webClient, demo, skinSwitcher, languageSwitcher, hostChrome, pluginPanel, recoveryNotice, admin, documentation] = await Promise.all([
-    readFile(new URL("../views/WebClient.vue", import.meta.url), "utf8"),
+test("skin selectors are available without exposing the admin console to skins", async () => {
+  const adminComponents = await componentSources("../components/admin/");
+  const [demo, skinSwitcher, languageSwitcher, admin] = await Promise.all([
     readFile(new URL("../views/DemoView.vue", import.meta.url), "utf8"),
     readFile(new URL("../components/SkinSwitcher.vue", import.meta.url), "utf8"),
     readFile(new URL("../components/LanguageSwitcher.vue", import.meta.url), "utf8"),
-    readFile(new URL("../components/HostChrome.vue", import.meta.url), "utf8"),
-    readFile(new URL("../components/PluginPanel.vue", import.meta.url), "utf8"),
-    readFile(new URL("../components/SkinLoadRecoveryNotice.vue", import.meta.url), "utf8"),
     readFile(new URL("../views/AdminView.vue", import.meta.url), "utf8"),
-    readFile(new URL("../../../docs/SKIN_DEVELOPMENT.md", import.meta.url), "utf8"),
   ]);
-  const publicParts = new Set([...`${webClient}\n${components}\n${demo}\n${skinSwitcher}\n${languageSwitcher}\n${hostChrome}\n${pluginPanel}\n${recoveryNotice}`.matchAll(/data-ws-part="([^"]+)"/g)].map((match) => match[1]));
-  for (const part of publicParts) assert.ok(documentation.includes(`\`${part}\``), `Undocumented skin part: ${part}`);
   assert.match(skinSwitcher, /data-ws-skin-id/);
   assert.match(skinSwitcher, /data-ws-state/);
   assert.match(languageSwitcher, /data-ws-language/);

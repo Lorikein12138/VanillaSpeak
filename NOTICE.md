@@ -2,7 +2,7 @@
 
 [VanillaSpeak](https://github.com/Lorikein12138/VanillaSpeak) 从上游 [WebSpeak](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak) 的 [v0.3.2](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.2) 导入，源提交为 [`a84f66b47d3916fb3d080d0f9b6f4cf3b4ba4ca0`](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/a84f66b47d3916fb3d080d0f9b6f4cf3b4ba4ca0)。导入日期为 2026-11-25。导入调整了文档引用、项目链接、Compose 本地构建和忽略规则，沿用 VanillaSpeak 的 PR 规范，排除上游 ILLUSIA 示例及其美术，并补齐 WASM 随附许可。项目沿用 [AGPL-3.0-only](./LICENSE)。
 
-This VanillaSpeak snapshot imports WebSpeak v0.3.2 from the commit linked above. Imported on 2026-11-25. The import updates documentation, project links and ignore rules, builds the Compose service from local source, retains VanillaSpeak’s PR conventions, omits the upstream ILLUSIA example and its artwork, and includes the WASM third-party licenses. See the [upstream release notes](./docs/README.en.md#latest-release-notes) and [AGPL-3.0-only license](./LICENSE).
+This VanillaSpeak snapshot imports WebSpeak v0.3.2 from the commit linked above. Imported on 2026-11-25. The import updates documentation, project links and ignore rules, builds the Compose service from local source, retains VanillaSpeak’s PR conventions, omits the upstream ILLUSIA example and its artwork, and includes the WASM third-party licenses. See the [upstream release notes](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.2) and [AGPL-3.0-only license](./LICENSE).
 
 ## 修改记录 · Modification history
 
@@ -19,6 +19,8 @@ This VanillaSpeak snapshot imports WebSpeak v0.3.2 from the commit linked above.
 WebSpeak 的版权及贡献归属原作者与贡献者。VanillaSpeak 的修改由其贡献者保有相应版权。第三方材料随附的许可与归属继续适用。Copyright in WebSpeak and its contributions remains with the original authors and contributors. VanillaSpeak contributors retain their respective copyright in their changes. Third-party materials retain their accompanying licenses and attribution.
 
 - 2026-12-21 · VanillaSpeak 同步 WebSpeak [v0.3.6](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.6) 的语音工作区、自动增益、扩展能力授权与商店更新，沿用本项目品牌和日间、夜间主题。VanillaSpeak adapted the v0.3.6 voice workspace, automatic gain control, extension capabilities and store updates for its own branding and Day and Night themes.
+
+- 2026-12-27 · VanillaSpeak 同步 WebSpeak [v0.3.7](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.7)（[源提交](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/c9865237d75ef2dedd63c3d36c24a71a75b146a4)）的屏幕共享转发、语音恢复和工作区操作，保留本项目的 SEO、品牌设置和外观。 VanillaSpeak incorporated upstream screen sharing relay, voice recovery, and workspace controls while retaining its SEO, branding settings, and appearance.
 
 ## 贡献者 · Contributors
 

@@ -1,5 +1,5 @@
 import type { ChannelMember, ChannelInfo, ServerEvent, VoiceAudioBridgeStats } from "./voice-models.js";
-import { normalizeScreenShareIceServers, parseScreenShareSignal, SCREEN_SHARE_LEGACY_AVATAR_BUDGET, type ScreenShareIceServer, type ScreenSharePeerSignal, type ScreenShareStreamDescription, type ScreenShareViewerDescription } from "./screen-share.js";
+import { isScreenShareCodec, normalizeScreenShareIceServers, parseScreenShareSignal, SCREEN_SHARE_LEGACY_AVATAR_BUDGET, type ScreenShareIceServer, type ScreenSharePeerSignal, type ScreenShareStreamDescription, type ScreenShareViewerDescription } from "./screen-share.js";
 
 import { normalizeVoiceIceServers, normalizeVoiceIceTransportPolicy, normalizeVoiceStunServer, type VoiceIceServer } from "./voice-ice.js";
 import { isSessionDescription, type SessionDescription } from "./webrtc.js";
@@ -14,8 +14,9 @@ type ChatFields = { invokerId?: number; invokerName?: string; message: string; t
 /** Public JSON messages. Internal sockets, SDK clients and media objects stay out. */
 export type ServerMessage =
   | Message<"inviteCreated", Request & { token: string; expiresAt: number }>
-  | Message<"connected", { tsClientId: number; pluginSession?: string; members?: ChannelMember[]; serverEventLog?: ServerEvent[]; identity?: string; webrtcAvailable?: boolean; webrtcUnavailableReason?: "DISABLED" | "NO_MEDIA_PATH"; webRtcStunServer?: string; voiceProfile?: VoiceProfile; voiceIceServers?: VoiceIceServer[]; voiceIceTransportPolicy?: "all" | "relay"; voiceRelayAutoRetry?: boolean; audioFrameVersion?: 2; audioDownlinkVersions?: (2 | 3)[]; audioFrameMsOptions?: (20 | 40)[]; audioUplinkCodecs?: ("pcm" | "opus")[]; audioJitterMaxMs?: number; whisperTargetIds?: number[]; whisperActive?: boolean; screenShareIceServers?: ScreenShareIceServer[]; accelerated?: boolean }>
-  | Message<"audioConfig", { downlinkVersion: 2 | 3; frameMs: 20 | 40; uplinkCodecs: ("pcm" | "opus")[]; jitterMaxMs: number }>
+  | Message<"connected", { tsClientId: number; pluginSession?: string; members?: ChannelMember[]; serverEventLog?: ServerEvent[]; identity?: string; webrtcAvailable?: boolean; webrtcUnavailableReason?: "DISABLED" | "NO_MEDIA_PATH"; webRtcStunServer?: string; voiceProfile?: VoiceProfile; voiceIceServers?: VoiceIceServer[]; voiceIceTransportPolicy?: "all" | "relay"; voiceRelayAutoRetry?: boolean; audioFrameVersion?: 2; audioDownlinkVersions?: (2 | 3 | 4)[]; audioFrameMsOptions?: (20 | 40)[]; audioUplinkCodecs?: ("pcm" | "opus")[]; audioJitterMaxMs?: number; whisperTargetIds?: number[]; whisperActive?: boolean; screenShareIceServers?: ScreenShareIceServer[]; screenShareGateway?: boolean; accelerated?: boolean }>
+  | Message<"audioConfig", { downlinkVersion: 2 | 3 | 4; frameMs: 20 | 40; uplinkCodecs: ("pcm" | "opus")[]; jitterMaxMs: number }>
+  | Message<"compatDownlinkTicket", { ticket: string; expiresAt: number }>
   | Message<"serverInfo", { name: string; icon?: string | null; bannerUrl?: string | null; welcomeMessage?: string }>
   | Message<"memberEnter", ChannelMember>
   | Message<"memberLeave", { id: number }>
@@ -30,17 +31,18 @@ export type ServerMessage =
   | Message<"disconnected", { recoverable?: boolean }>
   | Message<"reconnecting", { attempt?: number; delayMs?: number }>
   | Message<"reconnected">
-  | Message<"connectionFailed" | "reconnectFailed" | "webrtcError" | "audioError", Failure>
+  | Message<"connectionFailed" | "reconnectFailed" | "audioError", Failure>
   | Message<"whisperTargets", { targetIds: number[]; active: boolean }>
-  | Message<"webrtcAnswer", { payload: { sdp: SessionDescription } }>
+  | Message<"webrtcAnswer", Request & { payload: { sdp: SessionDescription } }>
+  | Message<"webrtcError", Request & Failure>
   | Message<"voiceActivity", { clientIds: number[] }>
   | Message<"commandCompleted" | "screenShareCompleted", { requestId: string }>
   | Message<"error", Request & { error?: { code?: string; message?: string; recoverable?: boolean }; message?: string }>
   | Message<"screenShareList", { streams: ScreenShareStreamDescription[] }>
-  | Message<"screenShareStarted" | "screenShareJoined", Request & { stream: ScreenShareStreamDescription; owner?: boolean; ownerPeerId?: string; mode?: "browser" | "teamspeak" }>
+  | Message<"screenShareStarted" | "screenShareJoined", Request & { stream: ScreenShareStreamDescription; owner?: boolean; ownerPeerId?: string; upstreamPeerId?: string; rerouted?: boolean; mode?: "browser" | "teamspeak" }>
   | Message<"screenShareViewerCount", { streamId: string; viewerCount?: number; viewers?: ScreenShareViewerDescription[] }>
   | Message<"screenShareStopped" | "screenShareLeft", { streamId: string; reason?: string }>
-  | Message<"screenShareViewerJoined" | "screenShareNativeViewerJoined" | "screenShareViewerLeft", { streamId: string; viewerPeerId: string; viewerNickname?: string; viewerClientId?: number }>
+  | Message<"screenShareViewerJoined" | "screenShareNativeViewerJoined" | "screenShareViewerLeft", { streamId: string; viewerPeerId: string; viewerNickname?: string; viewerClientId?: number; gateway?: boolean }>
   | Message<"screenShareSignal", { streamId: string; fromPeerId: string; signal: ScreenSharePeerSignal }>
   | Message<"screenShareError", Request & { code?: string; message?: string }>;
 
@@ -131,6 +133,7 @@ export function parseScreenShareStream(value: unknown): ScreenShareStreamDescrip
   if (!isRecord(value) || !identifier(value.streamId) || !identifier(value.ownerPeerId)) return null;
   return {
     streamId: value.streamId, ownerPeerId: value.ownerPeerId,
+    ...(isScreenShareCodec(value.codec) ? { codec: value.codec } : {}),
     source: value.source === "teamspeak" ? "teamspeak" : "browser",
     ...(clientId(value.ownerClientId) ? { ownerClientId: value.ownerClientId } : {}),
     ownerNickname: text(value.ownerNickname) ? value.ownerNickname : "TeamSpeak 用户",
@@ -142,7 +145,7 @@ export function parseScreenShareStream(value: unknown): ScreenShareStreamDescrip
 }
 
 const valid: Record<ServerMessage["type"], (message: RecordValue) => boolean> = {
-  connected: m => optional(m.pluginSession, v => text(v) && /^[A-Za-z0-9_-]{43}$/.test(v)) && clientId(m.tsClientId) && optional(m.members, v => arrayOf(v, member)) && optional(m.serverEventLog, v => arrayOf(v, event))
+  connected: m => optional(m.screenShareGateway, boolean) && optional(m.pluginSession, v => text(v) && /^[A-Za-z0-9_-]{43}$/.test(v)) && clientId(m.tsClientId) && optional(m.members, v => arrayOf(v, member)) && optional(m.serverEventLog, v => arrayOf(v, event))
     && optional(m.identity, v => text(v) && v.length <= 8192) && optional(m.webrtcAvailable, boolean) && optional(m.webRtcStunServer, v => normalizeVoiceStunServer(v) !== null)
     && optional(m.webrtcUnavailableReason, v => v === "DISABLED" || v === "NO_MEDIA_PATH")
     && optional(m.voiceProfile, isVoiceProfile)
@@ -150,7 +153,7 @@ const valid: Record<ServerMessage["type"], (message: RecordValue) => boolean> = 
     && optional(m.voiceIceTransportPolicy, v => v === "all" || v === "relay")
     && optional(m.voiceRelayAutoRetry, boolean)
     && optional(m.audioFrameVersion, v => v === 2)
-    && optional(m.audioDownlinkVersions, v => Array.isArray(v) && v.length > 0 && v.every(version => version === 2 || version === 3))
+    && optional(m.audioDownlinkVersions, v => Array.isArray(v) && v.length > 0 && v.every(version => version === 2 || version === 3 || version === 4))
     && optional(m.audioFrameMsOptions, v => Array.isArray(v) && v.length > 0 && v.every(ms => ms === 20 || ms === 40))
     && optional(m.audioUplinkCodecs, v => Array.isArray(v) && v.length > 0 && v.every(codec => codec === "pcm" || codec === "opus"))
     && optional(m.audioJitterMaxMs, v => finite(v) && Number.isInteger(v) && v >= 80 && v <= 500)
@@ -171,11 +174,13 @@ const valid: Record<ServerMessage["type"], (message: RecordValue) => boolean> = 
   inviteCreated: m => text(m.token) && /^wi_[A-Za-z0-9_-]{43}$/.test(m.token) && typeof m.expiresAt === "number" && Number.isSafeInteger(m.expiresAt),
   channelSwitched: m => channelId(m.channelId),
   audioStats: m => text(m.sequence) && m.sequence.length <= 64 && isRecord(m.stats),
-  audioConfig: m => (m.downlinkVersion === 2 || m.downlinkVersion === 3)
+  audioConfig: m => (m.downlinkVersion === 2 || m.downlinkVersion === 3 || m.downlinkVersion === 4)
     && (m.frameMs === 20 || m.frameMs === 40)
     && Array.isArray(m.uplinkCodecs) && m.uplinkCodecs.length > 0 && m.uplinkCodecs.length <= 2
     && m.uplinkCodecs.every(codec => codec === "pcm" || codec === "opus")
     && finite(m.jitterMaxMs) && m.jitterMaxMs >= 80 && m.jitterMaxMs <= 500,
+  compatDownlinkTicket: m => text(m.ticket) && m.ticket.length > 0 && m.ticket.length <= 128
+    && finite(m.expiresAt) && Number.isSafeInteger(m.expiresAt) && m.expiresAt > 0,
   latencyPong: m => text(m.sequence) && (m.teamSpeakLatencyMs === null || finite(m.teamSpeakLatencyMs)) && boolean(m.teamSpeakReachable)
     && (m.teamSpeakErrorCode === null || text(m.teamSpeakErrorCode)),
   disconnected: m => optional(m.recoverable, boolean),
@@ -193,11 +198,11 @@ const valid: Record<ServerMessage["type"], (message: RecordValue) => boolean> = 
   error: m => optional(m.message, text) && optional(m.error, v => isRecord(v) && optional(v.code, text) && optional(v.message, text) && optional(v.recoverable, boolean)),
   screenShareList: m => Array.isArray(m.streams),
   screenShareStarted: m => isRecord(m.stream) && optional(m.owner, boolean) && optional(m.ownerPeerId, identifier) && optional(m.mode, v => v === "browser" || v === "teamspeak"),
-  screenShareJoined: m => isRecord(m.stream) && optional(m.owner, boolean) && optional(m.ownerPeerId, identifier) && optional(m.mode, v => v === "browser" || v === "teamspeak"),
+  screenShareJoined: m => optional(m.upstreamPeerId, identifier) && optional(m.rerouted, boolean) && isRecord(m.stream) && optional(m.owner, boolean) && optional(m.ownerPeerId, identifier) && optional(m.mode, v => v === "browser" || v === "teamspeak"),
   screenShareViewerCount: m => identifier(m.streamId) && optional(m.viewerCount, finite) && optional(m.viewers, Array.isArray),
   screenShareStopped: m => identifier(m.streamId) && optional(m.reason, text),
   screenShareLeft: m => identifier(m.streamId) && optional(m.reason, text),
-  screenShareViewerJoined: m => identifier(m.streamId) && identifier(m.viewerPeerId) && optional(m.viewerNickname, text) && optional(m.viewerClientId, clientId),
+  screenShareViewerJoined: m => optional(m.gateway, boolean) && identifier(m.streamId) && identifier(m.viewerPeerId) && optional(m.viewerNickname, text) && optional(m.viewerClientId, clientId),
   screenShareNativeViewerJoined: m => identifier(m.streamId) && identifier(m.viewerPeerId) && optional(m.viewerNickname, text) && optional(m.viewerClientId, clientId),
   screenShareViewerLeft: m => identifier(m.streamId) && identifier(m.viewerPeerId) && optional(m.viewerNickname, text) && optional(m.viewerClientId, clientId),
   screenShareSignal: m => identifier(m.streamId) && identifier(m.fromPeerId) && Boolean(parseScreenShareSignal(m.signal)),
