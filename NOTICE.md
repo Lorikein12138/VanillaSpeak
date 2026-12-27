@@ -43,3 +43,4 @@ WebSpeak 使用 [AGPL-3.0-only](./LICENSE) 发布。第三方依赖的许可与�
 WebSpeak is distributed under [AGPL-3.0-only](./LICENSE). Third-party dependencies retain their respective licenses and attribution.
 
 浏览器麦克风降噪许可正文随静态资源分发。Browser noise-suppression licenses ship with the static assets. [Noise-suppression notices](./web/public/audio-noise-licenses/NOTICE.txt)
+浏览器 Opus 兼容播放许可正文随静态资源分发。Browser Opus decoder licenses ship with the static assets. [Opus decoder notices](./web/public/opus-decoder-license.txt)
