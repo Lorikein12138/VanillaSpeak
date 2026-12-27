@@ -13,6 +13,7 @@
     "@capawesome/capacitor-nodejs": "^0.1.1",
     "@sapphi-red/web-noise-suppressor": "^0.4.0",
     "fflate": "^0.8.3",
+    "opus-decoder": "^0.7.12",
     "pinia": "^3.0.2",
     "postcss": "^8.5.28",
     "postcss-selector-parser": "^7.1.6",
@@ -27,5 +28,5 @@
     "vite": "^6.4.3",
     "vue-tsc": "^2.2.8"
   },
-  "version": "0.3.6-r1"
+  "version": "0.3.7-r1"
 }

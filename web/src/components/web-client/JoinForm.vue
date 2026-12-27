@@ -280,7 +280,7 @@ const identityHint = useId();
 defineProps<{
   autofocusNickname?: boolean;
   accessMode: "fixed" | "open";
-  openTargetPrefillBlocked: boolean;
+  openTargetPrefillBlocked?: boolean;
   accelerationRelays: ReadonlyArray<{ id: string; name: string }>;
   quickServers: readonly QuickServer[];
   isFavorite: boolean;

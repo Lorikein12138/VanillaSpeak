@@ -10,7 +10,7 @@ The skin requires explicit approval to replace the home and voice pages. It does
 
 - Source: [discord-voice](./discord-voice/)
 - Package: [discord-voice.wskin](./discord-voice.wskin)
-- Format and runtime contract: [skin development guide](../SKIN_DEVELOPMENT.md)
+- Format and runtime contract: [skin development guide](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.6/docs/SKIN_DEVELOPMENT.md)
 
 Build the package from the repository root with:
 
