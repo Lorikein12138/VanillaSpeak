@@ -1,6 +1,6 @@
 import type express from "express";
-import type { AdminService } from "../admin/admin-service.js";
-import { DEFAULT_BRANDING_URL } from "../shared/branding.js";
+import type { SiteSettingsService } from "../admin/site-settings-service.js";
+import { brandingPath, DEFAULT_BRANDING_URL } from "../shared/branding.js";
 
 function imageHeaders(response: express.Response): void {
   response.set({
@@ -10,12 +10,12 @@ function imageHeaders(response: express.Response): void {
   });
 }
 
-export function registerBrandingRoutes(app: express.Express, service: AdminService, staticDir?: string): void {
+export function registerBrandingRoutes(app: express.Express, service: Pick<SiteSettingsService, "getBranding" | "getBrandingImage">, staticDir?: string): void {
   app.get(/^\/api\/site-branding$/, (_request, response) => {
     response.set("Cache-Control", "no-store").json(service.getBranding());
   });
   for (const slot of ["logo", "favicon"] as const) {
-    app.get("/brand/" + slot, (_request, response) => {
+    app.get(brandingPath(slot), (_request, response) => {
       imageHeaders(response);
       const image = service.getBrandingImage(slot);
       if (!image) {

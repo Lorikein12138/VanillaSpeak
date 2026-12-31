@@ -33,9 +33,13 @@ test("Modern archives match their sources and use portable workspace capabilitie
     assert.ok(entry?.builtIn);
     assert.equal(skin.id, entry.id);
     assert.equal(skin.version, entry.version);
+    assert.equal(entry.previewKind, mode === "light" ? "day" : "night");
     assert.deepEqual(skin.workspace, policy);
     const files = unzipSync(bytes);
     const decode = (key: string) => new TextDecoder().decode(files[key]);
+    assert.equal("previewKind" in JSON.parse(decode("manifest.json")), false);
+    assert.match(decode("skin.css"), /data-ws-library-menu/);
+    assert.match(decode("skin.css"), /--skin-welcome-accent: var\(--ws-color-accent\)/);
     assert.equal(decode("skin.css"), await source("skin.css") + "\n" + await source(mode + ".css"));
     const palette = mode === "dark"
       ? { canvas: "#211F1B", surface: "#2A2723", accent: "#E49B81", selected: "#49342D" }

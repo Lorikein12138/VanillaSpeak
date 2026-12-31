@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import { deploymentOrigin } from "../src/shared/deployment-origin.js";
 import vue from "@vitejs/plugin-vue";
+import { bundledSkins } from "./build/bundled-skins.js";
 
 export default defineConfig(({ mode }) => ({
   // Android serves this bundle from its embedded gateway. Never import web deployment variables.
@@ -8,6 +9,7 @@ export default defineConfig(({ mode }) => ({
   // Shared skin parsers live outside web/. Resolve them from the frontend install.
   resolve: { dedupe: ["postcss", "postcss-selector-parser", "postcss-value-parser"] },
   plugins: [
+    bundledSkins(),
     vue(),
     {
       name: "validate-gateway-origin",
@@ -35,6 +37,7 @@ export default defineConfig(({ mode }) => ({
     port: 5173,
     proxy: {
       "/api": "http://localhost:3040",
+      "/brand/": "http://localhost:3040",
       "/ws": {
         target: "ws://localhost:3040",
         ws: true,

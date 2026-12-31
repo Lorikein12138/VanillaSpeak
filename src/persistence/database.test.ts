@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import zlib from "node:zlib";
 import { syncBuiltinESMExports } from "node:module";
 import { encryptSecret, decryptSecret } from "../security/secret-crypto.js";
-import { AdminService } from "../admin/admin-service.js";
+import { SiteSettingsService } from "../admin/site-settings-service.js";
 import { DATABASE_SCHEMA_VERSION, WebSpeakDatabase } from "./database.js";
 
 test("SEO metadata survives restart, legacy settings updates and database backup independently", t => {
@@ -143,10 +143,9 @@ test("branding slots survive restart, overwrite and reset independently and reje
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64");
   const other = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC", "base64");
-  const logger = { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } };
   let database = new WebSpeakDatabase(filename);
   try {
-    let service = new AdminService(database, Buffer.alloc(32, 3), logger, path.join(directory, "absent.json"));
+    let service = new SiteSettingsService(database);
     assert.equal(service.getBranding().logo.customized, false);
     const saved = service.updateBranding("logo", png);
     assert.equal(saved.logo.customized, true);
@@ -155,7 +154,7 @@ test("branding slots survive restart, overwrite and reset independently and reje
     assert.deepEqual(service.getBrandingImage("logo")?.bytes, png);
     database.close();
     database = new WebSpeakDatabase(filename);
-    service = new AdminService(database, Buffer.alloc(32, 3), logger, path.join(directory, "absent.json"));
+    service = new SiteSettingsService(database);
     assert.deepEqual(service.getBrandingImage("logo")?.bytes, png);
     assert.deepEqual(service.getBrandingImage("favicon")?.bytes, other);
     assert.notEqual(service.updateBranding("logo", other).logo.url, saved.logo.url);
@@ -179,7 +178,7 @@ test("branding slots survive restart, overwrite and reset independently and reje
       sql.exec("CREATE TRIGGER reject_branding_audit BEFORE INSERT ON audit_events WHEN NEW.event LIKE 'SITE_BRANDING_%' BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END;");
     } finally { sql.close(); }
     database = new WebSpeakDatabase(filename);
-    service = new AdminService(database, Buffer.alloc(32, 3), logger, path.join(directory, "absent.json"));
+    service = new SiteSettingsService(database);
     assert.throws(() => service.updateBranding("favicon", png));
     assert.throws(() => service.resetBranding("favicon"));
     assert.deepEqual(service.getBrandingImage("favicon")?.bytes, other);
@@ -192,8 +191,7 @@ test("branding reads cache only each current validated record and keep metadata 
   t.after(() => { database.close(); rmSync(directory, { recursive: true, force: true }); });
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64");
   const other = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC", "base64");
-  const logger = { debug() {}, info() {}, warn() {}, error() {}, child() { return this; } };
-  const createService = () => new AdminService(database, Buffer.alloc(32, 3), logger, path.join(directory, "absent.json"));
+  const createService = () => new SiteSettingsService(database);
   const service = createService();
   const record = (bytes: Buffer, mime = "image/png") => JSON.stringify({ mime, base64: bytes.toString("base64") });
   database.setMeta("site_branding_logo_v1", record(png));

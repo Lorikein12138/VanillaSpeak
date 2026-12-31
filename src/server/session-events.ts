@@ -107,8 +107,9 @@ export class SessionEventCoordinator {
       }, 300);
       if (options.isPublished()) {
         this.publishDirectory();
-        if (!wasKnown && !isHiddenDirectoryClient(info, this.clientId)) options.sendJson({ type: "memberEnter", id: info.id, nickname: info.nickname, uid: info.uid, isSelf: info.id === this.clientId });
-        if (!wasKnown && !isHiddenDirectoryClient(info, this.clientId) && info.id !== this.clientId) {
+        const entered = !wasKnown && !isHiddenDirectoryClient(info, this.clientId);
+        if (entered) options.sendJson({ type: "memberEnter", id: info.id, nickname: info.nickname, uid: info.uid, isSelf: info.id === this.clientId });
+        if (entered && info.id !== this.clientId) {
           const nickname = info.nickname || "未知用户";
           if (this.isSelfChannel(info.channelID)) {
             options.addEvent("channelEnter", `${nickname} 加入了服务器并进入频道「${this.channelName(info.channelID)}」`, "connection");

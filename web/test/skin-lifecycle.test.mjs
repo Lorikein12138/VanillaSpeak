@@ -3,10 +3,14 @@ import { before, after, beforeEach, afterEach, test } from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
+import { strToU8, zipSync } from "fflate";
 import { createServer } from "vite";
 import { effectScope, ref } from "vue";
+import { bundledSkins } from "../build/bundled-skins.ts";
 
-let vite, runtime, catalog, authorization, theme, handler, installed, writes, storage, elements, root, usePublicSkin, useWebClientPublicConfig, scope;
+const bundledPlugin = bundledSkins();
+let vite, runtime, catalog, preload, authorization, theme, handler, installed, writes, storage, elements, root, usePublicSkin, useWebClientPublicConfig, scope;
 const { version: appVersion } = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
 const globals = new Map();
 function global(name, value) {
@@ -35,7 +39,7 @@ class Element {
 
 before(async () => {
   vite = await createServer({ configFile: false, root: fileURLToPath(new URL("../", import.meta.url)),
-    plugins: [{ name: "controlled-skin-storage", enforce: "pre",
+    plugins: [bundledPlugin, { name: "controlled-skin-storage", enforce: "pre",
       resolveId(id) { if (id.endsWith("/local-persistence.js")) return "\0skin-storage"; },
       load(id) { if (id === "\0skin-storage") return `
         export const getInstalledSkin = (...args) => globalThis.skinStorage.get(...args);
@@ -46,6 +50,7 @@ before(async () => {
     }], server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] }, appType: "custom" });
   theme = await vite.ssrLoadModule("/src/services/theme.ts");
+  preload = await vite.ssrLoadModule("/src/services/skin-preload.ts");
   runtime = await vite.ssrLoadModule("/src/services/skin-runtime.ts");
   catalog = await vite.ssrLoadModule("/src/services/skin-catalog.ts");
   authorization = await vite.ssrLoadModule('/src/services/instance-authorization.ts');
@@ -77,7 +82,7 @@ beforeEach(async () => {
     skins: ["sample.a", "sample.b"].map(id => ({ ...skin(id), author: "test", license: "MIT" })),
   });
 });
-afterEach(() => { scope?.stop(); scope = undefined; runtime.clearCustomSkinStyle(); });
+afterEach(() => { preload.registerBundledSkins(new Map(), false); scope?.stop(); scope = undefined; runtime.clearCustomSkinStyle(); });
 after(async () => {
   await vite?.close();
   for (const [name, descriptor] of globals) {
@@ -167,6 +172,226 @@ test("a fresh visitor uses Day Pro unless an instance default or a saved appeara
   assert.equal(view.activeSkinId.value, "official.modern-light");
   assert.equal(theme.hostTheme.value, "light");
   assert.equal(theme.getThemePreference(), "dark");
+});
+
+test("local packages wait for the instance disable list without blocking day or night", async () => {
+  const local = { ...skin("sample.a"), source: "local" };
+  installed.set(local.id, local);
+  const directory = deferred();
+  handler = () => directory.promise;
+  const view = page({ timeoutMs: 1000 });
+  const startup = view.initialize();
+  await nextTurn();
+  assert.deepEqual(view.installedSkins.value, []);
+  await view.select("builtin.dark");
+  directory.resolve(json({ skins: [{ ...local, author: "test", license: "MIT", enabled: false }] }));
+  await startup;
+  await nextTurn();
+  await view.select(local.id);
+  assert.equal(view.activeSkin.value, null);
+  assert.equal(view.activeSkinId.value, "builtin.dark");
+});
+
+test("renewing consent checks the current instance policy before reusing an older catalog", async () => {
+  const item = { ...skin("sample.a"), source: "local", author: "test", license: "MIT" };
+  installed.set(item.id, item);
+  const view = page({ timeoutMs: 1500 });
+  await view.initialize();
+  authorization.setInstanceAuthorization(false);
+  const response = deferred();
+  handler = () => response.promise;
+  authorization.setInstanceAuthorization(true);
+  const pending = view.select(item.id);
+  await nextTurn();
+  assert.notEqual(view.activeSkinId.value, item.id);
+  assert.ok(!view.catalogSkins.value.some(skin => skin.id === item.id));
+  response.resolve(json({ skins: [{ ...item, enabled: false }] }));
+  await pending;
+  assert.notEqual(view.activeSkinId.value, item.id);
+  assert.notEqual(storage.get("webspeak:third-party-skin:v2"), item.id);
+});
+
+test("a local import cannot outrun a disabled instance entry or be lost to the old list", async () => {
+  const item = { schemaVersion: 1, id: "sample.a", name: "Sample", version: "1.0.0",
+    author: "test", license: "MIT", minAppVersion: "0.2.4", entry: "skin.css" };
+  const file = new File([zipSync({
+    "manifest.json": strToU8(JSON.stringify(item)), "skin.css": strToU8(":root { color: red; }"),
+  })], "sample.wskin");
+  const directory = deferred(), list = deferred();
+  handler = () => directory.promise;
+  globalThis.skinStorage.list = () => list.promise;
+  const view = page({ timeoutMs: 1500 });
+  const startup = view.initialize();
+  const imported = view.importLocal(file);
+  await nextTurn();
+  directory.resolve(json({ skins: [{ ...item, enabled: false }], defaultSkinId: "builtin.light" }));
+  await startup;
+  assert.deepEqual(view.installedSkins.value, []);
+  list.resolve([]);
+  assert.equal(await imported, item.id);
+  await view.select(item.id);
+  assert.notEqual(view.activeSkinId.value, item.id);
+  assert.equal(view.installedSkins.value[0]?.id, item.id);
+});
+
+test("an upstream Pro choice migrates without third-party consent and never replaces a newer selection", async () => {
+  authorization.setInstanceAuthorization(false);
+  const id = "official.modern-dark";
+  const version = catalog.BUILTIN_SKIN_CATALOG.find(entry => entry.id === id).version;
+  preload.registerBundledSkins(new Map([[id, async () => ({ ...skin(id), version })]]), false);
+  storage.set("webspeak:skin-choice", id);
+  storage.set("webspeak:theme", "light");
+  const view = page();
+  await view.initialize();
+  assert.equal(view.activeSkinId.value, id);
+  assert.equal(storage.get("webspeak:third-party-skin:v2"), id);
+  assert.equal(storage.has("webspeak:skin-choice"), false);
+  storage.set("webspeak:skin-choice", "official.modern-light");
+  await view.initialize();
+  assert.equal(view.activeSkinId.value, id);
+});
+
+test("an explicit Pro choice bypasses pending directory, preference and optional list reads", async () => {
+  const id = "official.modern-dark";
+  storage.set("webspeak:third-party-skin:v2", id);
+  storage.set("webspeak:theme", "light");
+  const version = catalog.BUILTIN_SKIN_CATALOG.find(item => item.id === id).version;
+  preload.registerBundledSkins(new Map([[id, async () => ({ ...skin(id), version })]]), false);
+  const directory = deferred();
+  handler = () => directory.promise;
+  globalThis.skinStorage.list = globalThis.skinStorage.preferences = () => new Promise(() => {});
+  const view = page({ timeoutMs: 1000 });
+  await view.initialize();
+  assert.equal(view.activeSkinId.value, id);
+  assert.equal(root.dataset.wsSkin, id);
+  assert.equal(theme.getThemePreference(), "light");
+  directory.resolve(json({ skins: [], defaultSkinId: "builtin.light" }));
+  await nextTurn();
+  assert.equal(view.activeSkinId.value, id);
+});
+
+test("an optional installed list cannot stall a directory-selected appearance", async () => {
+  globalThis.skinStorage.list = () => new Promise(() => {});
+  handler = async () => json({ skins: [], defaultSkinId: "builtin.dark" });
+  const view = page();
+  await view.initialize();
+  assert.equal(view.activeSkinId.value, "builtin.dark");
+});
+
+test("a precompiled Pro package activates without an archive or installed package access", async () => {
+  const id = "official.modern-dark";
+  const version = catalog.BUILTIN_SKIN_CATALOG.find(item => item.id === id).version;
+  const prepared = { ...skin(id), version };
+  preload.registerBundledSkins(new Map([[id, async () => prepared]]), false);
+  const requests = [];
+  handler = globalThis.skinStorage.get = globalThis.skinStorage.save = async key => { requests.push(key); };
+  const active = await runtime.activateSkin(id, version);
+  assert.equal(active, prepared);
+  assert.equal(elements.get("webspeak-active-custom-skin").textContent, prepared.css);
+  assert.equal(document.documentElement.dataset.theme, "dark");
+  assert.deepEqual(requests, []);
+});
+
+test("warming respects the explicit v2 choice, saved themes and public page boundary", async () => {
+  const calls = [];
+  const loaders = new Map(["official.modern-light", "official.modern-dark"].map(id =>
+    [id, async () => { calls.push(id); return skin(id); }]));
+  document.querySelector = () => null;
+  storage.set("webspeak:active-skin", "official.modern-light");
+  storage.set("webspeak:theme", "light");
+  storage.set("webspeak:third-party-skin:v2", "official.modern-dark");
+  preload.registerBundledSkins(loaders, false);
+  assert.deepEqual(calls, []);
+  preload.registerBundledSkins(loaders, true);
+  assert.deepEqual(calls, ["official.modern-dark"]);
+  storage.delete("webspeak:third-party-skin:v2");
+  preload.registerBundledSkins(loaders, true);
+  assert.deepEqual(calls, ["official.modern-dark"]);
+  storage.delete("webspeak:theme");
+  preload.registerBundledSkins(loaders, true);
+  assert.deepEqual(calls, ["official.modern-dark", "official.modern-light"]);
+});
+
+test("Vite emits only release skins and paints their own canvas only on public client routes", async () => {
+  const { default: loaders } = await vite.ssrLoadModule("virtual:webspeak-skins");
+  assert.deepEqual([...loaders.keys()], ["official.modern-light", "official.modern-dark"]);
+  const [script] = await bundledPlugin.transformIndexHtml("", { filename: "/index.html" });
+  const paint = pathname => {
+    const style = {};
+    const document = { documentElement: { style }, querySelector: () => null };
+    runInNewContext(script.children, { location: { pathname }, document, localStorage });
+    return style.backgroundColor;
+  };
+  for (const [id, load] of loaders) {
+    const prepared = await load();
+    assert.equal(prepared.id, id);
+    assert.equal(prepared.workspace.layout, "split");
+    assert.equal(prepared.version, catalog.BUILTIN_SKIN_CATALOG.find(item => item.id === id).version);
+    storage.set("webspeak:third-party-skin:v2", id);
+    assert.equal(paint("/"), prepared.themeData.color.canvas);
+    assert.equal(paint("/join/"), prepared.themeData.color.canvas);
+    assert.equal(paint("/demo"), undefined);
+    assert.equal(paint("/admin/settings"), undefined);
+  }
+  storage.set("webspeak:third-party-skin:v2", "sample.other");
+  assert.equal(paint("/"), undefined);
+});
+
+test("invalid release chunks use the validated archive and ignore local collisions", async () => {
+  const id = "official.modern-light";
+  const current = { ...skin(id), version: catalog.BUILTIN_SKIN_CATALOG.find(item => item.id === id).version };
+  const bytes = await readFile(new URL("../public/skins/modern-light.wskin", import.meta.url));
+  const requests = [];
+  handler = async url => { requests.push(url); return new Response(bytes); };
+  globalThis.skinStorage.get = globalThis.skinStorage.save = async key => { requests.push(key); return current; };
+  for (const load of [
+    async () => { throw new Error("old chunk"); },
+    async () => ({ ...current, id: "sample.other" }),
+    async () => ({ ...current, version: "0.0.1" }),
+  ]) {
+    preload.registerBundledSkins(new Map([[id, load]]), false);
+    const active = await runtime.activateSkin(id, current.version);
+    assert.equal(active.workspace.layout, "split");
+    assert.equal(active.version, current.version);
+  }
+  assert.deepEqual(requests, Array(3).fill("/skins/modern-light.wskin"));
+});
+
+test("a slow release chunk cannot undo a newer manual choice", async () => {
+  const id = "official.modern-dark", result = deferred();
+  storage.set("webspeak:third-party-skin:v2", id);
+  preload.registerBundledSkins(new Map([[id, () => result.promise]]), false);
+  const view = page({ timeoutMs: 1000 });
+  const pending = view.initialize();
+  await nextTurn();
+  assert.equal(view.skinLoadError.value, null);
+  await view.select("builtin.light");
+  result.resolve({ ...skin(id), version: catalog.BUILTIN_SKIN_CATALOG.find(item => item.id === id).version });
+  await pending;
+  assert.equal(root.dataset.wsSkin, "builtin.light");
+  assert.equal(view.skinReady.value, true);
+  assert.equal(storage.has("webspeak:third-party-skin:v2"), false);
+  assert.equal(elements.has("webspeak-active-custom-skin"), false);
+});
+
+test("a hung release chunk times out and clears the temporary canvas before a late result", async () => {
+  const id = "official.modern-dark", result = deferred();
+  storage.set("webspeak:third-party-skin:v2", id);
+  preload.registerBundledSkins(new Map([[id, () => result.promise]]), false);
+  const style = document.documentElement.style = {
+    backgroundColor: "#211F1B",
+    removeProperty(key) { if (key === "background-color") this.backgroundColor = ""; },
+  };
+  const view = page();
+  assert.equal(view.skinReady.value, false);
+  await view.initialize();
+  assert.equal(view.skinReady.value, true);
+  assert.equal(style.backgroundColor, "");
+  assert.deepEqual(view.skinLoadError.value, { skinId: id });
+  result.resolve({ ...skin(id), version: catalog.BUILTIN_SKIN_CATALOG.find(item => item.id === id).version });
+  await nextTurn();
+  assert.equal(root.dataset.wsSkin, "builtin.light");
+  assert.equal(storage.has("webspeak:third-party-skin:v2"), false);
 });
 
 test("an old built-in Classic selection falls back to the saved Day or Night preference", async () => {

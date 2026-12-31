@@ -5542,6 +5542,23 @@ async function splitGateway(t) {
   return { gateway, split };
 }
 
+test("a split frontend requests synthesized prompts from the gateway even without a manifest", async t => {
+  const { split, gateway } = await splitGateway(t);
+  const prompts = await split.ssrLoadModule("/src/voice/notification-sounds.ts");
+  const missing = await prompts.loadChannelSoundManifest(async () => new Response(null, { status: 503 }));
+  const enter = gateway + "/api/channel-sounds/default/v1/zh/channel-enter.wav";
+  assert.equal(prompts.channelSoundUrlFor("channel-enter", missing), enter);
+  assert.equal(prompts.channelSoundUrl("channelEnter"), enter);
+  assert.ok(prompts.CHANNEL_SOUND_URLS.includes(enter));
+
+  const custom = "/api/channel-sounds/channel-enter?v=" + "a".repeat(64);
+  const manifest = await prompts.loadChannelSoundManifest(async () => Response.json({
+    defaultLanguage: "en", sounds: { "channel-enter": { url: custom } },
+  }));
+  assert.equal(prompts.channelSoundUrlFor("channel-enter", manifest), gateway + custom);
+  assert.equal(prompts.defaultChannelPromptUrl("en", "channel-enter"), gateway + "/api/channel-sounds/default/v1/en/channel-enter.wav");
+});
+
 test("a split web build routes tickets and sockets to the gateway and leaves bundled assets local", async t => {
   const { split, gateway } = await splitGateway(t);
   const { gatewayUrl, gatewayCredentials } = await split.ssrLoadModule("/src/services/gateway.ts");

@@ -1,8 +1,7 @@
 import { computed, readonly, ref } from 'vue';
-import { BUILTIN_SKIN_IDS } from '../../../src/shared/skin-catalog.js';
+import { isBuiltinSkinId } from '../../../src/shared/skin-catalog.js';
 
 export const INSTANCE_AUTHORIZATION_KEY = 'webspeak:instance-authorization:v2';
-export const OFFICIAL_SKIN_IDS = new Set<string>(BUILTIN_SKIN_IDS);
 type AuthorizationStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 /** A decision belongs to this browser origin, never to a skin package or a TS account. */
@@ -33,7 +32,7 @@ const store = createInstanceAuthorization({
 export const authorizationDecision = store.decision;
 export const thirdPartyAllowed = store.allowed;
 export const setInstanceAuthorization = store.set;
-export const canUseSkin = (id: string) => OFFICIAL_SKIN_IDS.has(id) || thirdPartyAllowed.value;
+export const canUseSkin = (id: string) => isBuiltinSkinId(id) || thirdPartyAllowed.value;
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('storage', event => {
   if (event.key === INSTANCE_AUTHORIZATION_KEY || event.key === null) store.reload();
 });

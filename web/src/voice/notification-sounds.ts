@@ -1,7 +1,6 @@
 import { gatewayUrl } from "../services/gateway.js";
 import type { ChannelEventCause } from "../../../src/shared/voice-models.js";
 import {
-  CHANNEL_SOUND_DEFAULT_URLS,
   CHANNEL_SOUND_SLOTS,
   channelSoundDefaultUrl,
   isChannelSoundLanguage,
@@ -54,14 +53,16 @@ export async function loadChannelSoundManifest(fetcher: typeof fetch = fetch): P
   }
 }
 
+export function defaultChannelPromptUrl(language: ChannelSoundLanguage, slot: ChannelSoundSlot): string {
+  return gatewayUrl(channelSoundDefaultUrl(language, slot));
+}
+
 export function channelSoundUrlFor(slot: ChannelSoundSlot, manifest: ChannelSoundManifest = DEFAULT_CHANNEL_SOUND_MANIFEST): string {
-  return manifest.sounds[slot] ?? channelSoundDefaultUrl(manifest.defaultLanguage, slot);
+  return manifest.sounds[slot] ?? defaultChannelPromptUrl(manifest.defaultLanguage, slot);
 }
 
-/** Bundled prompt for an event; useful for tests and non-manifest callers. */
 export function channelSoundUrl(kind: ChannelSoundEventKind, cause?: ChannelEventCause): string {
-  return CHANNEL_SOUND_DEFAULT_URLS[channelSoundSlotFor(kind, cause)];
+  return channelSoundUrlFor(channelSoundSlotFor(kind, cause));
 }
 
-/** Every bundled prompt, in slot order. */
-export const CHANNEL_SOUND_URLS: readonly string[] = CHANNEL_SOUND_SLOTS.map(slot => CHANNEL_SOUND_DEFAULT_URLS[slot]);
+export const CHANNEL_SOUND_URLS: readonly string[] = CHANNEL_SOUND_SLOTS.map(slot => channelSoundUrlFor(slot));

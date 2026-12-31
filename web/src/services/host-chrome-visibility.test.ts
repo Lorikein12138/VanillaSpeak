@@ -4,6 +4,7 @@ import { parseSkinChromeDocument } from "../../../src/shared/skin-chrome.js";
 import {
   activeHostSlot,
   isBundledSkin,
+  isLibraryMenuReachable,
   isMobileRecoveryMenuReachable,
   setHostChromeActiveSkin,
   setSkinHostChromeParts,
@@ -107,6 +108,8 @@ test("the mobile menu is checked for visibility and real hit targets before reco
       innerWidth: 390, innerHeight: 700, getComputedStyle: () => style,
     } });
     Object.defineProperty(globalThis, "document", { configurable: true, value: {
+      querySelectorAll: () => [more],
+      elementsFromPoint: () => more.covered ? [{ closest: () => null }] : [{ closest: () => true }, more],
       querySelector: (selector: string) => selector.includes("data-ws-mobile-more") ? more : skin,
       elementFromPoint: (_x: number, y: number) => { const target = y > 500 ? more : skin; return target.covered ? {} : target; },
     } });
@@ -116,7 +119,9 @@ test("the mobile menu is checked for visibility and real hit targets before reco
     assert.equal(isMobileRecoveryMenuReachable(false), true, "the skin trigger only mounts on More");
     assert.equal(isMobileRecoveryMenuReachable(true), false, "More itself is not enough when its menu is hidden");
     skin.shown = true;
+    assert.equal(isLibraryMenuReachable(), true, "an open panel may temporarily cover the menu");
     more.covered = true;
+    assert.equal(isLibraryMenuReachable(), false, "a covered menu must retain recovery");
     assert.equal(isMobileRecoveryMenuReachable(false), false, "a covered navigation item cannot suppress the trusted fallback");
     more.covered = false;
     more.disabled = true;

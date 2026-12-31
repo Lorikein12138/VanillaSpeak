@@ -1,7 +1,9 @@
 import express from "express";
+import type { SiteSettingsService } from "../admin/site-settings-service.js";
+import type { SkinRegistry } from "../admin/skin-registry.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { DEFAULT_BRANDING_URL, type BrandingView } from "../shared/branding.js";
+import { DEFAULT_BRANDING_URL } from "../shared/branding.js";
 import { DEFAULT_WELCOME_TEXTS } from "../site-copy.js";
 import { PRODUCT_NAME } from "../shared/product.js";
 import { defaultSeoSettings, resolveSeoSettings, type HomeSeo, type SeoSettingsView } from "../shared/seo.js";
@@ -78,7 +80,13 @@ function sitemapXml(home: HomeSeo): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entry}</urlset>\n`;
 }
 
-export function registerSeoFrontend(app: express.Express, staticDir: string | undefined, getSettings: () => SeoSettingsView, getBranding: () => BrandingView): void {
+export function registerSeoFrontend(
+  app: express.Express,
+  staticDir: string | undefined,
+  service: Pick<SiteSettingsService, "getSeoSettings" | "getBranding">,
+  skins?: Pick<SkinRegistry, "getDefaultSkinId">,
+): void {
+  const getSettings = () => service.getSeoSettings();
   app.get(/^\/robots\.txt$/, (_request, response) => {
     response.set("Cache-Control", "no-store").type("text/plain").send(robotsTxt(safeSettings(getSettings).previews.en));
   });
@@ -106,10 +114,17 @@ export function registerSeoFrontend(app: express.Express, staticDir: string | un
       response.set("Cache-Control", "no-store").vary("Accept-Language");
       response.set("X-Robots-Tag", home?.indexable ? INDEX : NOINDEX);
       try {
-        const shell = await readFile(path.join(staticDir, "index.html"), "utf8");
+        const [shell, skinId] = await Promise.all([
+          readFile(path.join(staticDir, "index.html"), "utf8"),
+          (page === "/" || page === "/join") ? skins?.getDefaultSkinId().catch(() => undefined) : undefined,
+        ]);
         let favicon = DEFAULT_BRANDING_URL;
-        try { favicon = getBranding().favicon.url; } catch { /* retain the default icon */ }
-        response.type("html").send(renderHtml(shell, language, favicon, home));
+        try { favicon = service.getBranding().favicon.url; } catch { /* retain the default icon */ }
+        // Hint only the public client. The catalog still authorizes the actual selection.
+        const html = skinId && /^[a-z0-9.-]{1,128}$/.test(skinId)
+          ? shell.replace('name="webspeak-default-skin" content=""', `name="webspeak-default-skin" content="${skinId}"`)
+          : shell;
+        response.type("html").send(renderHtml(html, language, favicon, home));
       } catch {
         response.set("X-Robots-Tag", NOINDEX).status(503).type("text/plain").send("Frontend unavailable");
       }

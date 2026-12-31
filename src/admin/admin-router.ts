@@ -170,15 +170,15 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
   });
 
   router.get("/seo", (_request, response) => {
-    response.json(options.service.getSeoSettings());
+    response.json(options.service.site.getSeoSettings());
   });
 
   router.put("/seo", requireSameOrigin, requireCsrf(options.sessions), (request, response) => {
-    response.json({ ok: true, ...options.service.saveSeoSettings(request.body) });
+    response.json({ ok: true, ...options.service.site.saveSeoSettings(request.body) });
   });
 
   router.get("/branding", (_request, response) => {
-    response.json(options.service.getBranding());
+    response.json(options.service.site.getBranding());
   });
 
   router.put("/branding/:slot", requireSameOriginBinary, requireCsrf(options.sessions),
@@ -187,13 +187,13 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
       const slot = request.params.slot;
       if (!isBrandingSlot(slot)) throw new AdminInputError("INVALID_BRANDING_SLOT", "Invalid branding slot");
       if (!Buffer.isBuffer(request.body)) throw new AdminInputError("INVALID_BRANDING_IMAGE", "Missing branding image");
-      response.json(options.service.updateBranding(slot, request.body));
+      response.json(options.service.site.updateBranding(slot, request.body));
     });
 
   router.delete("/branding/:slot", requireSameOrigin, requireCsrf(options.sessions), (request, response) => {
     const slot = request.params.slot;
     if (!isBrandingSlot(slot)) throw new AdminInputError("INVALID_BRANDING_SLOT", "Invalid branding slot");
-    response.json(options.service.resetBranding(slot));
+    response.json(options.service.site.resetBranding(slot));
   });
 
   router.get("/sounds", async (_request, response) => {
