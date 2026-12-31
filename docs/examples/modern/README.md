@@ -4,7 +4,7 @@
 
 ## 修改和验证
 
-- `skin.css` 管理两款皮肤的共同样式。`light.json` 和 `dark.json` 提供语义颜色，`light.css` 和 `dark.css` 提供各自的装饰变量。
+- `skin.css` 管理共同样式，`light.css` 和 `dark.css` 提供各自的表面与交互差异。打包时从 [VanillaSpeak 配色](../../../web/src/styles/appearance.css)生成两款皮肤的语义颜色。
 - [打包脚本](../../../web/scripts/build-modern-skins.mjs) 从[随包目录](../../../src/shared/skin-catalog.ts)读取元数据，生成 manifest 并通过前端导入器校验。在仓库根目录执行以下命令。
 
 ```sh

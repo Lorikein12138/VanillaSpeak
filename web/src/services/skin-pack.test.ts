@@ -37,7 +37,13 @@ test("Modern archives match their sources and use portable workspace capabilitie
     const files = unzipSync(bytes);
     const decode = (key: string) => new TextDecoder().decode(files[key]);
     assert.equal(decode("skin.css"), await source("skin.css") + "\n" + await source(mode + ".css"));
-    assert.equal(decode("theme.json"), await source(mode + ".json"));
+    const palette = mode === "dark"
+      ? { canvas: "#211F1B", surface: "#2A2723", accent: "#E49B81", selected: "#49342D" }
+      : { canvas: "#F7F4EC", surface: "#FFFBF4", accent: "#A3432E", selected: "#F1DED3" };
+    assert.equal(skin.themeData?.color?.canvas, palette.canvas);
+    assert.equal(skin.themeData?.color?.surface, palette.surface);
+    assert.equal(skin.themeData?.color?.accent, palette.accent);
+    assert.equal(skin.themeData?.color?.accentSoft, palette.selected);
 
     const metadata = JSON.parse(decode("manifest.json"));
     const repackage = (workspace: unknown) => {
