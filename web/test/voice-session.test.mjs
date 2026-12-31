@@ -3,9 +3,9 @@ import { before, after, beforeEach, afterEach, test } from "node:test";
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
-import { createServer } from "vite";
+import { createServer, resolveConfig } from "vite";
 import { computed, effectScope, nextTick, ref } from "vue";
-import { encodeVoiceBatch } from "../../src/shared/voice-audio.ts";
+import { encodeVoiceBatch, encodeVoiceV5Frame } from "../../src/shared/voice-audio.ts";
 import { channelSoundUrl, channelSoundUrlFor, CHANNEL_SOUND_URLS, loadChannelSoundManifest } from "../src/voice/notification-sounds.ts";
 
 // Exercise the actual composable and shared wire parser. Only browser/network
@@ -65,6 +65,36 @@ class AudioDecoderStub {
   decode(chunk) { this.lastChunk = chunk; }
   close() { this.closed++; }
 }
+class AudioEncoderStub {
+  static instances = [];
+  static async isConfigSupported() { return { supported: true }; }
+  state = "unconfigured";
+  configurations = [];
+  resets = 0;
+  pending = [];
+  deferOutput = false;
+  get encodeQueueSize() { return this.pending.length; }
+  constructor(callbacks) { this.callbacks = callbacks; AudioEncoderStub.instances.push(this); }
+  configure(config) { this.configurations.push(config); this.state = "configured"; }
+  encode(data) {
+    const sample = Math.round(Math.max(0, data.samples[0]) * 200);
+    if (this.deferOutput) this.pending.push(sample);
+    else this.emit(sample);
+  }
+  emit(sample) { this.callbacks.output({ byteLength: 3, copyTo(target) { target.set([sample, 1, 2]); } }); }
+  completeOne() { assert.ok(this.pending.length); this.emit(this.pending.shift()); }
+  reset() { this.resets++; this.pending.length = 0; this.state = "unconfigured"; }
+  close() { this.pending.length = 0; this.state = "closed"; }
+}
+
+function enableOpusEncoder() {
+  replaceGlobal("AudioEncoder", AudioEncoderStub);
+  replaceGlobal("AudioData", class {
+    constructor(init) { this.samples = new Float32Array(init.data); }
+    close() {}
+  });
+}
+
 class RecorderStub {
   static instances = [];
   static failStart = false;
@@ -95,8 +125,10 @@ function receiveAudio(socket, clientId = 7) {
 }
 function assertCompatibilityAudio(socket) {
   const sentBefore = socket.messages.length;
-  for (const processor of AudioContextStub.processors) {
-    processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(960).fill(0.2) } });
+  for (let frame = 0; frame < 2; frame++) {
+    for (const processor of AudioContextStub.processors) {
+      processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(960).fill(0.2) } });
+    }
   }
   assert.ok(socket.messages.slice(sentBefore).some(message => message instanceof ArrayBuffer && message.byteLength === 1920));
   const decodersBefore = AudioDecoderStub.instances.length;
@@ -106,8 +138,10 @@ function assertCompatibilityAudio(socket) {
 function assertNoCompatibilityAudio(socket) {
   const sentBefore = socket.messages.length;
   const decodersBefore = AudioDecoderStub.instances.length;
-  for (const processor of AudioContextStub.processors) {
-    processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(960).fill(0.2) } });
+  for (let frame = 0; frame < 2; frame++) {
+    for (const processor of AudioContextStub.processors) {
+      processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(960).fill(0.2) } });
+    }
   }
   assert.equal(socket.messages.slice(sentBefore).some(message => message instanceof ArrayBuffer), false);
   receiveAudio(socket);
@@ -300,6 +334,7 @@ beforeEach(() => {
   AudioContextStub.destinations.length = 0;
   AudioDecoderStub.instances.length = 0;
   AudioDecoderStub.failConfigure = false;
+  AudioEncoderStub.instances.length = 0;
   AudioSourceStub.failStart = false;
   RecorderStub.instances.length = 0;
   RecorderStub.failStart = false;
@@ -324,6 +359,8 @@ beforeEach(() => {
   replaceGlobal("AudioContext", AudioContextStub);
   replaceGlobal("AudioWorkletNode", class {});
   replaceGlobal("AudioDecoder", AudioDecoderStub);
+  replaceGlobal("AudioEncoder", undefined);
+  replaceGlobal("AudioData", undefined);
   replaceGlobal("MediaRecorder", RecorderStub);
   const storage = new Map();
   replaceGlobal("localStorage", { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) });
@@ -2023,6 +2060,25 @@ test("a stale or mismatched channel confirmation cannot commit a switch or clear
   await switching;
   assert.deepEqual(previous, { settled: false, error: "CHANNEL_FULL", channel: "" });
   assert.equal(voice.state.channelSwitchedChannelId, "2");
+});
+
+test("a 9,942 ms channel switch still accepts its reply and other commands keep the 8 s deadline", async t => {
+  const socket = await connect();
+  socket.receive({ type: "connected", tsClientId: 1, members: [] });
+  const timers = controlRequestTimers(t);
+  const switching = voice.switchChannel("2");
+  const { requestId } = socket.messages.at(-1);
+  const move = assert.rejects(voice.moveClient(3, "1"), /操作超时/);
+  assert.deepEqual(timers.scheduled.map(timer => timer.delay), [15_000, 8_000]);
+  for (const timer of timers.scheduled) if (timer.delay <= 9_942) timers.fire(timer);
+  await move;
+  socket.receive({ type: "channelSwitched", requestId, channelId: "2" });
+  await switching;
+  assert.equal(voice.state.channelSwitchedChannelId, "2");
+  const timeout = assert.rejects(voice.switchChannel("3"), { code: "CHANNEL_SWITCH_TIMEOUT" });
+  timers.fire(timers.scheduled.at(-1));
+  await timeout;
+  assert.equal(timers.active.size, 0);
 });
 
 test("channel switches wait for their matching gateway acknowledgement and return correlated failures", async t => {
@@ -3800,6 +3856,53 @@ test("v4 compat audio socket opens from a ticket, backs off on 4009 and closes w
   assert.equal(TestSocket.instances.at(-1).url, "wss://gateway.example/ws/compat-audio?ticket=restored");
 });
 
+test("v5 negotiation plays sequenced audio and restores its dedicated socket after WebRTC", async () => {
+  const socket = await connect();
+  socket.receive({
+    type: "connected", tsClientId: 1, voiceProfile: "adaptive", webrtcAvailable: true,
+    audioDownlinkVersions: [2, 3, 4], audioMaxDownlinkVersion: 5,
+    audioUplinkCodecs: ["pcm"], audioJitterMaxMs: 300,
+  });
+  await nextTurn();
+  const caps = socket.messages.find(message => message?.type === "audioCaps");
+  assert.deepEqual(caps?.payload, { downlinkVersion: 5, maxFrameMs: 20, codecs: ["pcm"] });
+  const config = downlinkVersion => ({ type: "audioConfig", downlinkVersion, frameMs: 20, uplinkCodecs: ["pcm"], jitterMaxMs: 300 });
+  socket.receive(config(5));
+  assert.equal(socket.messages.filter(message => message.type === "compatDownlinkTicket").length, 1);
+  socket.receive({ type: "compatDownlinkTicket", ticket: "v5", expiresAt: Date.now() + 30_000 });
+  const compat = TestSocket.instances.at(-1);
+  assert.match(compat.url, /\/ws\/compat-audio\?ticket=v5$/);
+  compat.onopen?.();
+
+  const decodersBefore = AudioDecoderStub.instances.length;
+  const opus = new Uint8Array([0x08, 1, 2]);
+  compat.onmessage({ data: encodeVoiceV5Frame(4, 7, 254, 1_000, opus) });
+  const decoder = AudioDecoderStub.instances.at(-1);
+  assert.equal(AudioDecoderStub.instances.length, decodersBefore + 1);
+  assert.deepEqual(decoder.lastChunk.data, opus);
+  compat.onmessage({ data: encodeVoiceV5Frame(4, 1, 0, 1_000, opus) });
+  compat.onmessage({ data: Uint8Array.from([0xf4, 4, 0, 8, 0, 0, 0, 0, 0]) });
+  assert.equal(AudioDecoderStub.instances.length, decodersBefore + 1);
+  const sample = await audioSample(socket);
+  assert.equal(sample.fallbackPlayback.framesReceived, 1);
+  assert.equal(sample.fallbackPlayback.framesDropped, 1);
+
+  socket.receive({ type: "webrtcAnswer", payload: { sdp: { type: "answer", sdp: "compat-v5-answer" } } });
+  await nextTurn();
+  assert.equal(compat.readyState, TestSocket.CLOSED);
+  voice.voiceTransport.setPreference("websocket");
+  assert.equal(socket.messages.filter(message => message.type === "compatDownlinkTicket").length, 2);
+  socket.receive({ type: "compatDownlinkTicket", ticket: "v5-restored", expiresAt: Date.now() + 30_000 });
+  const restored = TestSocket.instances.at(-1);
+  assert.match(restored.url, /ticket=v5-restored$/);
+  socket.receive(config(4));
+  assert.equal(restored.readyState, TestSocket.OPEN, "v4 reuses the dedicated v5 socket");
+  socket.receive(config(5));
+  assert.equal(restored.readyState, TestSocket.OPEN, "v5 reuses the dedicated v4 socket");
+  socket.receive(config(3));
+  assert.equal(restored.readyState, TestSocket.CLOSED, "v3 returns to the control socket");
+});
+
 for (const renegotiate of [false, true]) {
   const mode = renegotiate ? "during a new negotiation" : "after switching to WebSocket";
   test(`a late WEBRTC_ACTIVE close restores the v4 downlink ${mode}`, async t => {
@@ -3937,6 +4040,283 @@ test("v4 compat audio reconnect uses jittered exponential backoff capped at ten 
     window.setTimeout = realSetTimeout;
     window.clearTimeout = realClearTimeout;
   }
+});
+
+async function connectAdaptiveVoice({ opus = false, webrtc = false } = {}) {
+  if (opus) enableOpusEncoder();
+  const socket = await connect();
+  socket.receive({ type: "connected", tsClientId: 1, voiceProfile: "adaptive", webrtcAvailable: webrtc,
+    audioDownlinkVersions: [2, 3, 4], audioMaxDownlinkVersion: 5, audioUplinkCodecs: opus ? ["pcm", "opus"] : ["pcm"] });
+  await nextTurn();
+  await nextTurn();
+  return socket;
+}
+
+function feedCapture(sample, count = 1) {
+  const processor = AudioContextStub.processors.at(-1);
+  assert.ok(processor?.onaudioprocess, "microphone capture is active");
+  for (let index = 0; index < count; index++) {
+    processor.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(960).fill(sample) } });
+  }
+}
+
+function sentPcm(socket) {
+  return socket.messages.filter(message => message instanceof ArrayBuffer).map(message => new Int16Array(message));
+}
+
+test("adaptive VOX filters isolated knocks and preserves the bounded leading audio and final hold frame", async () => {
+  const socket = await connectAdaptiveVoice();
+  feedCapture(0.25);
+  feedCapture(0);
+  feedCapture(0.25);
+  assert.equal(sentPcm(socket).length, 0);
+  feedCapture(0, 12);
+  feedCapture(0.25);
+  assert.equal(sentPcm(socket).length, 0, "attack confirmation waits for sustained audio");
+  feedCapture(0.5);
+  const opening = sentPcm(socket);
+  assert.equal(opening.length, 13, "240 ms of history followed by the triggering frame");
+  assert.deepEqual(opening.map(frame => frame[0]), [...Array(11).fill(0), Math.trunc(0.25 * 32767), Math.trunc(0.5 * 32767)]);
+  feedCapture(0, 18);
+  assert.equal(sentPcm(socket).length, 31, "350 ms hold includes its final low-energy frame");
+  feedCapture(0, 2);
+  assert.equal(sentPcm(socket).length, 31);
+});
+
+test("adaptive PCM pre-roll preserves current speech within the socket budget", async () => {
+  const socket = await connectAdaptiveVoice();
+  feedCapture(0.001, 12);
+  feedCapture(0.25);
+  socket.bufferedAmount = 12 * 1_920;
+  const send = socket.send.bind(socket);
+  socket.send = raw => {
+    send(raw);
+    if (raw instanceof ArrayBuffer) socket.bufferedAmount += raw.byteLength;
+  };
+  feedCapture(0.5);
+  assert.deepEqual(sentPcm(socket).map(frame => frame[0]),
+    [Math.trunc(0.001 * 32767), Math.trunc(0.25 * 32767), Math.trunc(0.5 * 32767)]);
+  assert.equal(socket.bufferedAmount, 15 * 1_920);
+});
+
+test("adaptive speech history is retired on mute, self-test and audience changes", async () => {
+  const socket = await connectAdaptiveVoice();
+  feedCapture(0.1);
+  voice.setMicrophoneMuted(true);
+  voice.setMicrophoneMuted(false);
+  feedCapture(0.2);
+  voice.microphoneTestActive.value = true;
+  feedCapture(0.6, 3);
+  voice.microphoneTestActive.value = false;
+  feedCapture(0.3);
+  voice.setWhisperTargets([7]);
+  voice.setWhisperActive(true);
+  feedCapture(0.4);
+  feedCapture(0.5);
+  assert.deepEqual(sentPcm(socket).map(frame => frame[0]), [Math.trunc(0.4 * 32767), Math.trunc(0.5 * 32767)]);
+
+  // The gateway echo of the unchanged audience must not interrupt speech.
+  socket.receive({ type: "whisperTargets", targetIds: [7], active: true });
+  feedCapture(0.6);
+  assert.equal(sentPcm(socket).at(-1)[0], Math.trunc(0.6 * 32767));
+  voice.setWhisperActive(false);
+  feedCapture(0.7);
+  assert.equal(sentPcm(socket).length, 3, "a different audience begins a new attack window");
+  feedCapture(0.8);
+  assert.deepEqual(sentPcm(socket).slice(-2).map(frame => frame[0]),
+    [Math.trunc(0.7 * 32767), Math.trunc(0.8 * 32767)]);
+});
+
+test("adaptive capture resets its untransmitted history when switching channels", async () => {
+  const socket = await connectAdaptiveVoice();
+  feedCapture(0.1);
+  const changing = voice.switchChannel("2");
+  const request = socket.messages.find(message => message.type === "switchChannel");
+  assert.ok(request);
+  feedCapture(0.2);
+  socket.receive({ type: "channelSwitched", requestId: request.requestId, channelId: "2" });
+  await changing;
+  feedCapture(0.3);
+  assert.equal(sentPcm(socket).length, 0);
+  feedCapture(0.4);
+  assert.deepEqual(sentPcm(socket).map(frame => frame[0]), [Math.trunc(0.3 * 32767), Math.trunc(0.4 * 32767)]);
+});
+
+test("adaptive Opus keeps the newest speech that fits when the socket fills during encoding", async () => {
+  const socket = await connectAdaptiveVoice({ opus: true });
+  const encoder = AudioEncoderStub.instances.at(-1);
+  encoder.deferOutput = true;
+  const sent = [];
+  const send = socket.send.bind(socket);
+  socket.send = raw => {
+    send(raw);
+    if (raw instanceof Uint8Array) {
+      sent.push(raw[1]);
+      socket.bufferedAmount += raw.byteLength;
+    }
+  };
+
+  feedCapture(0, 12);
+  feedCapture(0.25);
+  feedCapture(0.5);
+  // Only two tagged frames fit by the time the async encoder drains.
+  socket.bufferedAmount = 4096 - 8;
+  while (encoder.pending.length) encoder.completeOne();
+  assert.deepEqual(sent, [50, 100]);
+  assert.equal(socket.bufferedAmount, 4096);
+
+  // Reject a packet that exceeds the remaining bytes, then resume live audio
+  // without replaying anything that missed its deadline.
+  socket.bufferedAmount = 4096 - 3;
+  feedCapture(0.6);
+  encoder.completeOne();
+  assert.equal(socket.bufferedAmount, 4096 - 3);
+  socket.bufferedAmount = 0;
+  feedCapture(0.7);
+  encoder.completeOne();
+  assert.deepEqual(sent, [50, 100, 140]);
+});
+
+test("adaptive Opus discards a partially encoded opening on mute", async () => {
+  const socket = await connectAdaptiveVoice({ opus: true });
+  const encoder = AudioEncoderStub.instances.at(-1);
+  encoder.deferOutput = true;
+  feedCapture(0, 3);
+  feedCapture(0.25, 2);
+  encoder.completeOne();
+  voice.setMicrophoneMuted(true);
+  voice.setMicrophoneMuted(false);
+  feedCapture(0.5, 2);
+  while (encoder.pending.length) encoder.completeOne();
+  assert.deepEqual(socket.messages.filter(m => m instanceof Uint8Array).map(m => m[1]), [100, 100]);
+});
+
+test("adaptive Opus buffers are retired when the gateway renegotiates PCM", async () => {
+  const socket = await connectAdaptiveVoice({ opus: true });
+  feedCapture(0.2, 2);
+  const encoder = AudioEncoderStub.instances.at(-1);
+  assert.ok(socket.messages.some(message => message instanceof Uint8Array && message[0] === 2));
+  encoder.deferOutput = true;
+  feedCapture(0.4, 2);
+  assert.ok(encoder.pending.length > 0);
+  socket.receive({ type: "audioConfig", downlinkVersion: 5, frameMs: 20, uplinkCodecs: ["pcm"], jitterMaxMs: 300 });
+  assert.equal(encoder.state, "closed");
+  assert.equal(encoder.pending.length, 0);
+  feedCapture(0.5, 2);
+  assert.deepEqual(sentPcm(socket).map(frame => frame[0]), Array(2).fill(Math.trunc(0.5 * 32767)));
+});
+
+test("adaptive Opus drains an ordinary utterance tail and retires buffered speech on mute", async () => {
+  const socket = await connectAdaptiveVoice({ opus: true });
+  const encoder = AudioEncoderStub.instances.at(-1);
+  const opusFrames = () => socket.messages.filter(message => message instanceof Uint8Array && message[0] === 2);
+  assert.ok(encoder);
+  feedCapture(0, 3);
+  feedCapture(0.25);
+  const resetsBefore = encoder.resets;
+  feedCapture(0.5);
+  assert.equal(encoder.resets, resetsBefore + 1);
+  assert.deepEqual(opusFrames().map(frame => frame[1]), [0, 0, 0, 50, 100]);
+
+  encoder.deferOutput = true;
+  feedCapture(0, 18);
+  feedCapture(0);
+  assert.equal(encoder.resets, resetsBefore + 1, "silent close allows encoded tail output to drain");
+  while (encoder.pending.length) encoder.completeOne();
+  assert.equal(opusFrames().length, 23);
+
+  feedCapture(0.25, 2);
+  assert.ok(encoder.pending.length > 0);
+  voice.setMicrophoneMuted(true);
+  assert.equal(encoder.pending.length, 0, "muting synchronously invalidates the pending stream");
+  feedCapture(0.75, 3);
+  assert.equal(opusFrames().length, 23);
+});
+
+test("recent WebRTC uplink loss selects the fallback Opus profile until the hint expires", async t => {
+  const intervals = new Map();
+  let timerId = 1;
+  window.setInterval = (callback, ms) => { const id = timerId++; intervals.set(id, { callback, ms }); return id; };
+  window.clearInterval = id => intervals.delete(id);
+
+  const socket = await connectAdaptiveVoice({ opus: true, webrtc: true });
+  const peer = TestPeer.instances.at(-1);
+  peer.getStats = async () => new Map([["remote-in", {
+    type: "remote-inbound-rtp", id: "remote-in", kind: "audio", fractionLost: 0.15,
+  }]]);
+  socket.receive({ type: "webrtcAnswer", payload: { sdp: { type: "answer", sdp: "adaptive-quality" } } });
+  await nextTurn();
+  const qualityPoll = [...intervals.values()].find(timer => timer.ms === 2_500);
+  assert.ok(qualityPoll);
+  qualityPoll.callback();
+  await nextTurn();
+  const encoder = AudioEncoderStub.instances.at(-1);
+  assert.equal(encoder.configurations.at(-1).bitrate, 24_000);
+
+  peer.connectionState = "failed";
+  peer.onconnectionstatechange();
+  await nextTurn();
+  feedCapture(0.2, 2);
+  assert.equal(encoder.configurations.at(-1).bitrate, 32_000);
+  assert.equal(encoder.configurations.at(-1).opus.packetlossperc, 30);
+  assert.equal(intervals.size, 0);
+
+  feedCapture(0, 19);
+  const later = performance.now() + 31_000;
+  t.mock.method(performance, "now", () => later);
+  feedCapture(0.2, 2);
+  assert.equal(encoder.configurations.at(-1).bitrate, 24_000, "an old WebRTC sample cannot tune WebSocket audio indefinitely");
+});
+
+test("WebRTC grace expiry restores both compatibility directions before offering a fresh peer", async t => {
+  let grace;
+  const setTimer = window.setTimeout.bind(window);
+  t.mock.method(window, "setTimeout", (callback, ms) => {
+    if (ms === 5_000) grace = callback;
+    return setTimer(callback, ms);
+  });
+  const socket = await connectAdaptiveVoice({ webrtc: true });
+  const peer = TestPeer.instances.at(-1);
+  socket.receive({ type: "webrtcAnswer", payload: { sdp: { type: "answer", sdp: "initial" } } });
+  await nextTurn();
+  socket.receive({ type: "audioConfig", downlinkVersion: 5, frameMs: 20, uplinkCodecs: ["pcm"], jitterMaxMs: 300 });
+  const before = socket.messages.length;
+  peer.connectionState = "disconnected";
+  peer.onconnectionstatechange();
+  assert.equal(typeof grace, "function");
+  assert.equal(socket.messages.length, before, "grace retains the current media route");
+  grace();
+  await nextTurn();
+  await nextTurn();
+  assert.equal(voice.state.webrtcReconnecting, true);
+  assert.equal(voice.state.connected, true);
+  const commands = socket.messages.slice(before).map(message => message.type);
+  assert.ok(commands.includes("webrtcStop"));
+  assert.ok(commands.indexOf("webrtcStop") < commands.indexOf("webrtcOffer"));
+  assert.ok(commands.includes("compatDownlinkTicket"));
+  assert.notEqual(TestPeer.instances.at(-1), peer);
+  assertCompatibilityAudio(socket);
+});
+
+test("a v5 ticket rejected during initial WebRTC negotiation is requested again on real fallback", async t => {
+  const socket = await connectAdaptiveVoice({ webrtc: true });
+  const peer = TestPeer.instances.at(-1);
+  socket.receive({ type: "audioConfig", downlinkVersion: 5, frameMs: 20, uplinkCodecs: ["pcm"], jitterMaxMs: 300 });
+  socket.receive({ type: "compatDownlinkTicket", ticket: "initial-rejected", expiresAt: Date.now() + 30_000 });
+  const compat = TestSocket.instances.at(-1);
+  compat.onopen?.();
+  const scheduled = [];
+  const setTimer = window.setTimeout.bind(window);
+  t.mock.method(window, "setTimeout", (callback, ms) => {
+    scheduled.push(ms);
+    return setTimer(callback, ms);
+  });
+  compat.close(4009, "WEBRTC_ACTIVE");
+  assert.deepEqual(scheduled, [], "initial takeover does not burn additional compat tickets");
+  peer.connectionState = "failed";
+  peer.onconnectionstatechange();
+  await nextTurn();
+  assert.equal(socket.messages.filter(message => message.type === "compatDownlinkTicket").length, 2);
 });
 
 test("a 40 ms audioConfig changes the compatibility capture frame size", async () => {
@@ -5148,4 +5528,89 @@ test("a v4 ticket response cancels the timeout, rejects duplicates and respects 
   socket.receive({ ...config, downlinkVersion: 3 });
   assert.equal(compat.readyState, TestSocket.CLOSED);
   assert.equal(browserTimers.size, count);
+});
+
+async function splitGateway(t) {
+  const gateway = "https://api.example.com:9443";
+  const split = await createServer({
+    configFile: false, root: fileURLToPath(new URL("../", import.meta.url)),
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] }, appType: "custom",
+  });
+  t.after(() => split.close());
+  split.config.env.VITE_WEBSPEAK_GATEWAY_ORIGIN = gateway;
+  return { gateway, split };
+}
+
+test("a split web build routes tickets and sockets to the gateway and leaves bundled assets local", async t => {
+  const { split, gateway } = await splitGateway(t);
+  const { gatewayUrl, gatewayCredentials } = await split.ssrLoadModule("/src/services/gateway.ts");
+  assert.equal(gatewayCredentials, "include");
+  assert.equal(gatewayUrl("/api/skins/a/package"), gateway + "/api/skins/a/package");
+  assert.equal(gatewayUrl("/sounds/default.wav"), "/sounds/default.wav");
+  const { createVoiceConnection } = await split.ssrLoadModule("/src/voice/connection.ts");
+  const connection = createVoiceConnection({ onSocket() {}, onFailure: assert.fail });
+  t.after(() => connection.stop());
+  for (const voiceEndpoint of [undefined, "https://relay.example.com"]) {
+    let requested;
+    globalThis.fetch = async url => {
+      requested = url;
+      return { ok: true, json: async () => ({ ticket: "test-ticket", voiceEndpoint }) };
+    };
+    connection.start("{}", Promise.resolve());
+    await nextTurn();
+    assert.equal(requested, gateway + "/api/join-ticket");
+    const host = new URL(voiceEndpoint ?? gateway).host;
+    assert.equal(TestSocket.instances.at(-1)?.url, `wss://${host}/ws/voice?ticket=test-ticket`);
+  }
+});
+
+test("split frontend reuses its visitor number, including when no third-party cookies are available", async t => {
+  const { split, gateway } = await splitGateway(t);
+  const { fetchPublicConfig } = await split.ssrLoadModule("/src/services/public-config.ts");
+  let count = 0;
+  let sameSite = false;
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.credentials, "include");
+    assert.equal(new URL(url).origin, gateway);
+    const fresh = new URL(url).search === "?visitor=new";
+    const config = sameSite ? { visitorNumber: 13 } : {
+      visitorStorage: "frontend", visitorNumber: fresh ? ++count : undefined, visitorTotal: count,
+    };
+    return { ok: true, json: async () => config };
+  };
+  assert.equal((await fetchPublicConfig()).visitorNumber, 1);
+  assert.equal((await fetchPublicConfig()).visitorNumber, 1);
+  sameSite = true;
+  assert.equal((await fetchPublicConfig()).visitorNumber, 13);
+  sameSite = false;
+  replaceGlobal("localStorage", { getItem: () => null, setItem() { throw Error("denied"); } });
+  assert.equal((await fetchPublicConfig()).visitorNumber, undefined);
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, get() { throw new DOMException("denied", "SecurityError"); } });
+  const { preferenceStorage } = await split.ssrLoadModule("/src/services/preference-storage.ts");
+  assert.equal(preferenceStorage.getItem("webspeak:language"), null);
+  preferenceStorage.setItem("webspeak:language", "en");
+  assert.equal((await fetchPublicConfig()).visitorNumber, undefined);
+  assert.equal(count, 1);
+});
+
+test("Android bundles ignore split deployment settings while Pages still requires an HTTPS gateway", async t => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const manifest = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8"));
+  assert.match(manifest.scripts["android:prepare"], /--mode android/);
+  const original = { ...process.env };
+  t.after(() => {
+    for (const key of ["CF_PAGES", "VITE_WEBSPEAK_GATEWAY_ORIGIN"]) {
+      if (original[key] === undefined) delete process.env[key];
+      else process.env[key] = original[key];
+    }
+  });
+  process.env.CF_PAGES = "1";
+  process.env.VITE_WEBSPEAK_GATEWAY_ORIGIN = "https://api.example.com";
+  const android = await resolveConfig({ root, mode: "android" }, "build");
+  assert.equal(android.env.VITE_WEBSPEAK_GATEWAY_ORIGIN, undefined);
+  const pages = await resolveConfig({ root, mode: "production" }, "build");
+  assert.equal(pages.env.VITE_WEBSPEAK_GATEWAY_ORIGIN, "https://api.example.com");
+  process.env.VITE_WEBSPEAK_GATEWAY_ORIGIN = "";
+  await assert.rejects(resolveConfig({ root, mode: "production" }, "build"), /HTTPS gateway/);
 });

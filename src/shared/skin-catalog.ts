@@ -14,8 +14,32 @@ export interface SkinCatalogEntry {
   previewKind?: "day" | "night";
 }
 
+/** Applied when the instance has no explicit default. Keep the CSS-only recovery skins independent. */
+export const DEFAULT_SKIN_ID = "official.modern-light";
 
-export const BUILTIN_SKIN_IDS = ["builtin.light", "builtin.dark"] as const;
+/** Trusted release assets only. Entries bypass third-party consent and must never come from an instance or store. */
+export const FIRST_PARTY_SKIN_PACKAGES = [
+  {
+    id: DEFAULT_SKIN_ID,
+    name: "日间模式Pro",
+    description: "A light split workspace with adjustable panels and a compact connection form.",
+    file: "modern-light.wskin",
+  },
+  {
+    id: "official.modern-dark",
+    name: "夜间模式Pro",
+    description: "A dark split workspace with adjustable panels and a compact connection form.",
+    file: "modern-dark.wskin",
+  },
+].map(entry => ({
+  ...entry,
+  author: "OddTurtleHead & WebSpeak Project",
+  version: "1.0.1",
+  license: "AGPL-3.0-only",
+  minAppVersion: "0.3.8",
+}));
+
+export const BUILTIN_SKIN_IDS = ["builtin.light", "builtin.dark", ...FIRST_PARTY_SKIN_PACKAGES.map(skin => skin.id)] as const;
 export const RETIRED_KAAK_ID = "community.kaak-voice";
 
 export const BUILTIN_SKIN_CATALOG: SkinCatalogEntry[] = [
@@ -25,7 +49,7 @@ export const BUILTIN_SKIN_CATALOG: SkinCatalogEntry[] = [
     version: "1.1.0",
     author: "VanillaSpeak",
     license: "AGPL-3.0-only",
-    description: "The default light appearance.",
+    description: "The original light appearance.",
     minAppVersion: "0.2.6",
     installedAt: 0,
     builtIn: true,
@@ -37,10 +61,11 @@ export const BUILTIN_SKIN_CATALOG: SkinCatalogEntry[] = [
     version: "1.1.0",
     author: "VanillaSpeak",
     license: "AGPL-3.0-only",
-    description: "The default dark appearance.",
+    description: "The original dark appearance.",
     minAppVersion: "0.2.6",
     installedAt: 0,
     builtIn: true,
     previewKind: "night",
   },
+  ...FIRST_PARTY_SKIN_PACKAGES.map(({ file, ...entry }) => ({ ...entry, builtIn: true, installedAt: 0 })),
 ];

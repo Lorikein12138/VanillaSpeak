@@ -13,7 +13,7 @@
         <p class="field-help">{{ tr(slot === "logo" ? "brandingLogoHelp" : "brandingFaviconHelp") }}</p>
         <div class="branding-previews">
           <figure>
-            <div class="branding-image"><img :src="saved[slot].url" alt="" /></div>
+            <div class="branding-image"><img :src="brandingAssetUrl(saved[slot])" alt="" /></div>
             <figcaption>{{ tr("brandingCurrent") }} · {{ tr(saved[slot].customized ? "brandingCustom" : "brandingDefault") }}</figcaption>
           </figure>
           <figure v-if="candidates[slot]">
@@ -42,6 +42,7 @@
 import type { BrandingSlot } from "../../../../src/shared/branding.js";
 import type { useAdminBranding } from "../../composables/useAdminBranding.js";
 import type { useAdminI18n } from "../../composables/useAdminI18n.js";
+import { brandingAssetUrl } from "../../services/site-branding.js";
 
 const props = defineProps<{
   model: ReturnType<typeof useAdminBranding>;

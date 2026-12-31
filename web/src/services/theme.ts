@@ -1,3 +1,4 @@
+import { preferenceStorage } from "./preference-storage.js";
 export type ThemeMode = "light" | "dark";
 
 import { ref } from "vue";
@@ -79,11 +80,9 @@ export function applyTheme(theme: ThemeMode, options: { preserveCustomSkins?: bo
 }
 
 export function saveTheme(theme: ThemeMode, options: { preserveCustomSkins?: boolean } = {}): void {
-  try {
-    localStorage.setItem(THEME_KEY, theme);
-    localStorage.removeItem("webspeak:skin-choice");
-    if (!options.preserveCustomSkins) localStorage.removeItem("webspeak:third-party-skin:v2");
-  } catch { /* Current page remains usable without storage. */ }
+  preferenceStorage.setItem(THEME_KEY, theme);
+  preferenceStorage.removeItem("webspeak:skin-choice");
+  if (!options.preserveCustomSkins) preferenceStorage.removeItem("webspeak:third-party-skin:v2");
   applyTheme(theme, options);
 }
 

@@ -49,10 +49,12 @@ test("skin catalog always includes protected built-ins and exposes only enabled 
     assert.deepEqual(skins.map((skin) => skin.id), [
       "builtin.light",
       "builtin.dark",
+      "official.modern-light",
+      "official.modern-dark",
       "sample-skin",
       "community.kaak-voice",
     ]);
-    assert.deepEqual(BUILTIN_SKIN_CATALOG.map((skin) => skin.id), skins.slice(0, 2).map((skin) => skin.id));
+    assert.deepEqual(BUILTIN_SKIN_CATALOG.map((skin) => skin.id), skins.slice(0, BUILTIN_SKIN_CATALOG.length).map((skin) => skin.id));
     assert.equal(getPublicDefaultSkinId(), "sample-skin");
     assert.equal(isPublicSkinEnabled("sample-skin"), true);
     assert.equal(isPublicSkinEnabled("disabled-skin"), false);
@@ -71,8 +73,8 @@ test("invalid or disabled instance defaults safely fall back to the protected da
 
   try {
     const skins = await listPublicSkins();
-    assert.equal(skins.length, 2);
-    assert.equal(getPublicDefaultSkinId(), "builtin.light");
+    assert.equal(skins.length, BUILTIN_SKIN_CATALOG.length);
+    assert.equal(getPublicDefaultSkinId(), "official.modern-light");
   } finally {
     globalThis.fetch = originalFetch;
   }

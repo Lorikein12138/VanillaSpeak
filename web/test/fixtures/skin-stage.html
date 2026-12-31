@@ -4,10 +4,13 @@
 <style>:root{--ui-scale:1}*{box-sizing:border-box}body{margin:0}button,input{font:inherit}</style></head>
 <body><div id="app"></div><pre id="result" hidden>pending</pre>
 <script>
-const darkMode = new URLSearchParams(location.search).get("dark") === "1";
+const fixtureQuery = new URLSearchParams(location.search);
+const darkMode = fixtureQuery.get("dark") === "1";
+if (!fixtureQuery.has("defaultPro")) {
 localStorage.setItem("webspeak:theme", darkMode ? "dark" : "light");
 localStorage.setItem("webspeak:active-skin", darkMode ? "builtin.dark" : "builtin.light");
 localStorage.setItem("webspeak:skin-choice", darkMode ? "builtin.dark" : "builtin.light");
+}
 localStorage.setItem("webspeak:language", new URLSearchParams(location.search).get("layout") === "1" ? "zh" : "en");
 localStorage.removeItem("webspeak:workspace-panel-widths");
 localStorage.setItem("webspeak:instance-authorization:v2", JSON.stringify({schemaVersion:2,allowed:true}));
@@ -37,7 +40,7 @@ let opens = 0, cancels = 0;
 window.fetch = (input, init) => {
   const p = new URL(String(input), location.href).pathname;
   if (p === "/api/public-config") return Promise.resolve(Response.json({initialized:true,version:APP_VERSION,siteName:"WebSpeak",target:"voice.example:9987",accessMode:"open",visitorNumber:42,visitorTotal:100}));
-  if (p === "/api/skins") return Promise.resolve(Response.json({skins,defaultSkinId:query.get("dark")==="1"?"builtin.dark":"builtin.light"}));
+  if (p === "/api/skins") return Promise.resolve(Response.json({skins,defaultSkinId:query.has("defaultPro")?"official.modern-light":query.get("dark")==="1"?"builtin.dark":"builtin.light"}));
   if (p.startsWith("/api/skins/") && p.endsWith("/package")) return realFetch("/__skin_stage_package?id="+encodeURIComponent(p.split("/")[3]), init);
   if (p === "/api/plugins") return Promise.resolve(Response.json({plugins:catalog}));
   if (p.endsWith("/open")) {
@@ -267,7 +270,11 @@ try {
   const router=createRouter({history:createMemoryHistory(),routes:[{path:"/",component:WebClient}]});
   const app=createApp(WebClient);app.use(createPinia());app.use(router);await router.push("/");app.mount("#app");
   const f=await until(()=>window.__voiceStageFixture?.skinReady.value&&window.__voiceStageFixture,"built-in skin");
-  if (query.get("channelTouch")==="1") {
+  if (query.has("split")) {
+    const { checkSplitWorkspace } = await import("./split-workspace.mjs");
+    await checkSplitWorkspace(f, { nextTick, until, visible, expect, selector, query });
+    await publish({ok:true});
+  } else if (query.get("channelTouch")==="1") {
     await runMobileChannelFixture(f);
   } else if (query.get("layout")==="1") {
     const content=await until(()=>{const el=selector('.join-content');return visible(el)?el:null;}, "join page");

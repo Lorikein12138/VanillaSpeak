@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
-import { strToU8, zipSync } from "fflate";
+import { strToU8, unzipSync, zipSync } from "fflate";
+import { BUILTIN_SKIN_CATALOG } from "../../../src/shared/skin-catalog.js";
 import { importSkinPack, resolveSkinCssAssets, SkinPackError } from "./skin-pack.js";
 import { scopeBuiltinThemeForCustomSkin } from "./skin-cascade.js";
 import { APP_VERSION } from "./app-version.js";
@@ -19,6 +20,43 @@ const manifest = {
   minAppVersion: "0.2.4",
   entry: "skin.css",
 };
+
+test("Modern archives match their sources and use portable workspace capabilities", async () => {
+  const policy = { apiVersion: 1, stage: "tabs", layout: "split", joinForm: "compact" };
+  const source = async (name: string) =>
+    (await readFile(new URL("../../../docs/examples/modern/" + name, import.meta.url), "utf8")).replaceAll("\r\n", "\n");
+  for (const mode of ["light", "dark"]) {
+    const name = "modern-" + mode + ".wskin";
+    const bytes = await readFile(new URL("../../public/skins/" + name, import.meta.url));
+    const skin = await importSkinPack(new File([new Uint8Array(bytes)], name));
+    const entry = BUILTIN_SKIN_CATALOG.find(item => item.id === "official.modern-" + mode);
+    assert.ok(entry?.builtIn);
+    assert.equal(skin.id, entry.id);
+    assert.equal(skin.version, entry.version);
+    assert.deepEqual(skin.workspace, policy);
+    const files = unzipSync(bytes);
+    const decode = (key: string) => new TextDecoder().decode(files[key]);
+    assert.equal(decode("skin.css"), await source("skin.css") + "\n" + await source(mode + ".css"));
+    assert.equal(decode("theme.json"), await source(mode + ".json"));
+
+    const metadata = JSON.parse(decode("manifest.json"));
+    const repackage = (workspace: unknown) => {
+      const manifest = { ...metadata, id: "sample.independent", workspace };
+      const archive = zipSync({ ...files, "manifest.json": strToU8(JSON.stringify(manifest)) });
+      return importSkinPack(new File([new Uint8Array(archive)], "independent.wskin"));
+    };
+    const copy = await repackage(policy);
+    assert.deepEqual(copy.workspace, policy);
+    assert.match(copy.css, /data-ws-skin="sample\.independent"/);
+    assert.doesNotMatch(copy.css, /official\.modern/);
+    const compact = { apiVersion: 1, joinForm: "compact" };
+    assert.deepEqual((await repackage(compact)).workspace, compact);
+    for (const invalid of [{ ...compact, layout: "split" }, { ...policy, layout: "other" },
+      { ...policy, joinForm: true }, { ...policy, trusted: true }]) {
+      await assert.rejects(repackage(invalid), { code: "SKIN_MANIFEST_INVALID" });
+    }
+  }
+});
 
 test("skin CSS is scoped, local artwork and fonts work, and global names are isolated", async () => {
   const skin = await importSkinPack(makeSkin(`
@@ -174,7 +212,7 @@ test("the host header and preferences live outside the public surface, with one 
   assert.ok(source.indexOf("<WebClientHeader") < source.indexOf("'ws-skin-root'"));
   assert.match(source, /<ExtensionPreferences/);
   assert.doesNotMatch(source, /qqJoinUrl|qqModalOpen|join-card-waveform/);
-  assert.match(source, /<JoinForm/);
+  assert.match(source, /:is="compactForm \? CompactJoinForm : JoinForm"/);
 });
 
 function makeSkin(css: string, content?: unknown): File {

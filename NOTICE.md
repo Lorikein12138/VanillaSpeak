@@ -22,6 +22,8 @@ WebSpeak 的版权及贡献归属原作者与贡献者。VanillaSpeak 的修改�
 
 - 2026-12-27 · VanillaSpeak 同步 WebSpeak [v0.3.7](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.7)（[源提交](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/c9865237d75ef2dedd63c3d36c24a71a75b146a4)）的屏幕共享转发、语音恢复和工作区操作，保留本项目的 SEO、品牌设置和外观。 VanillaSpeak incorporated upstream screen sharing relay, voice recovery, and workspace controls while retaining its SEO, branding settings, and appearance.
 
+- 2026-12-31 · VanillaSpeak 同步 WebSpeak [v0.3.8](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.8)（[源提交](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/e008a077e195ab94cbe9ab3d87300e71323b4ea1)）的语音传输、TeamSpeak 防洪管理、分离部署和Pro 布局，将日间 Pro 设为默认，并保留已有外观选择、SEO 与品牌设置。 VanillaSpeak incorporated upstream voice transport, TeamSpeak flood protection, split deployment, and Pro layouts with Day Pro as the default while retaining existing appearance selections, SEO, and branding.
+
 ## 贡献者 · Contributors
 
 感谢协议 SDK 作者、代码与文档贡献者，以及独立皮肤的原始作者。Thanks to the SDK author, code and documentation contributors, and original skin authors.
