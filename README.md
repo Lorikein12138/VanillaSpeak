@@ -20,11 +20,11 @@ VanillaSpeak 是面向 TeamSpeak 3 和 TeamSpeak 6 的自托管网页语音客�
 
 ## 核心功能
 
-- **实时语音** — 支持语音激活、麦克风测试、[自动增益](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.8/docs/MICROPHONE_AGC.md)和[本地降噪](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.8/docs/MICROPHONE_DENOISE.md)，也可以单独调节每位成员的音量。
+- **实时语音** — 支持语音激活、麦克风测试、[自动增益](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.9/docs/MICROPHONE_AGC.md)和[本地降噪](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.9/docs/MICROPHONE_DENOISE.md)，也可以单独调节每位成员的音量。
 - **频道与消息** — 在频道树中查看成员和发言状态，切换频道，发送频道消息或私聊。
 - **屏幕共享** — 在桌面浏览器中分享屏幕、窗口或标签页，可在标签页间切换共享画面与语音房间、全屏预览或收起聊天面板。屏幕共享默认允许直连观众通过自己的上传带宽向同频道最多两人转发，可在播放器关闭。网关可在 WebRTC 可用时提供兜底转发。
 - **身份与邀请** — 导入或导出 TeamSpeak 3 身份，收藏常用服务器，通过邀请链接加入。
-- **外观与扩展** — 日间 Pro 为默认主题，另有夜间 Pro、原版日间和夜间。Pro 主题支持调整侧栏宽度、交换面板和在手机上切换服务器。支持安装第三方[皮肤](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.8/docs/SKIN_DEVELOPMENT.md)和[插件](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.8/docs/PLUGIN_DEVELOPMENT.md)。
+- **外观与扩展** — 日间 Pro 为默认主题，另有夜间 Pro、原版日间和夜间。Pro 主题支持调整侧栏宽度、交换面板和在手机上切换服务器。支持安装第三方[皮肤](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.9/docs/SKIN_DEVELOPMENT.md)和[插件](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.9/docs/PLUGIN_DEVELOPMENT.md)。
 - **管理控制台** — 设置目标服务器和访问规则，管理邀请与在线会话，查看日志和备份数据。
 
 ## 技术栈
@@ -92,14 +92,14 @@ docker compose up -d --build
 
 ### 语音网络与数据备份
 
-- **WebRTC** — 启用后，需在防火墙和安全组放行控制台显示的 UDP 端口范围，默认为 `40000–40099/UDP`。网页反向代理只处理 HTTP 和 WebSocket。若网页域名经由隧道或 CDN，请在控制台填写可直达网关的公网媒体地址。详见[语音网络配置](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.8/docs/CLOUDFLARE_TUNNEL_VOICE.md)。
+- **WebRTC** — 启用后，需在防火墙和安全组放行控制台显示的 UDP 端口范围，默认为 `40000–40099/UDP`。网页反向代理只处理 HTTP 和 WebSocket。若网页域名经由隧道或 CDN，请在控制台填写可直达网关的公网媒体地址。详见[语音网络配置](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.9/docs/CLOUDFLARE_TUNNEL_VOICE.md)。
 - **数据卷** — 两种部署方式均将 `webspeak-data` 挂载到容器的 `/data`。备份或迁移时请保留完整数据卷，尤其是数据库 `webspeak.db` 和配套密钥 `master.key`。
-- **前端与网关分离** — 单独构建前端时，用 `VITE_WEBSPEAK_GATEWAY_ORIGIN` 指定网关的 HTTPS 来源，并在网关通过 `WEBSPEAK_FRONTEND_ORIGIN` 配置可信前端来源。常规容器部署与 Android 嵌入式网关默认同源。需要服务器渲染 SEO 元数据的站点应由网关提供首页，静态前端默认禁止收录。 [上游部署指南](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.8/deploy/split-web/README.md)
+- **前端与网关分离** — 单独构建前端时，用 `VITE_WEBSPEAK_GATEWAY_ORIGIN` 指定网关的 HTTPS 来源，并在网关通过 `WEBSPEAK_FRONTEND_ORIGIN` 配置可信前端来源。常规容器部署与 Android 嵌入式网关默认同源。需要服务器渲染 SEO 元数据的站点应由网关提供首页，静态前端默认禁止收录。 [上游部署指南](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.9/deploy/split-web/README.md)
 
 ## 版本与许可
 
-VanillaSpeak 基于 [WebSpeak](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak) 开发，当前上游基线为 [v0.3.8](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.8)。发布标签采用 `v<上游版本>-r<修订号>`，例如 `v0.3.8-r1` 表示该基线上的首次发布。更新上游基线后，修订号从 `r1` 重新开始。
+VanillaSpeak 基于 [WebSpeak](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak) 开发，当前上游基线为 [v0.3.9](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.9)。发布标签采用 `v<上游版本>-r<修订号>`，例如 `v0.3.9-r1` 表示该基线上的首次发布。更新上游基线后，修订号从 `r1` 重新开始。
 
-多语文档见 [WebSpeak v0.3.8 文档目录](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/tree/v0.3.8/docs)，上游更新记录见 [WebSpeak Releases](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases)。
+多语文档见 [WebSpeak v0.3.9 文档目录](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/tree/v0.3.9/docs)，上游更新记录见 [WebSpeak Releases](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases)。
 
 项目采用 [AGPL-3.0-only](./LICENSE) 许可。上游来源、修改记录和第三方许可见 [NOTICE.md](./NOTICE.md)。
