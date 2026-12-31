@@ -72,7 +72,10 @@ beforeEach(async () => {
   // A failed directory load keeps locally installed packages available.
   handler = async () => { throw new Error("offline"); };
   await catalog.listPublicSkins();
-  handler = async () => json({ skins: ["sample.a", "sample.b"].map(id => ({ ...skin(id), author: "test", license: "MIT" })) });
+  handler = async () => json({
+    defaultSkinId: "builtin.light",
+    skins: ["sample.a", "sample.b"].map(id => ({ ...skin(id), author: "test", license: "MIT" })),
+  });
 });
 afterEach(() => { scope?.stop(); scope = undefined; runtime.clearCustomSkinStyle(); });
 after(async () => {
@@ -93,8 +96,77 @@ test('without instance consent, cached third-party packages are never read or in
   assert.equal(reads, 0);
   assert.equal(view.activeSkinId.value, 'builtin.light');
   assert.equal(view.activeSkin.value, null);
-  assert.deepEqual(view.catalogSkins.value.map(skin => skin.id), ['builtin.light', 'builtin.dark']);
+  assert.deepEqual(view.catalogSkins.value.map(skin => skin.id), ['builtin.light', 'builtin.dark', 'official.modern-light', 'official.modern-dark']);
   assert.equal(view.skinLoadError.value, null, 'declining is not a skin loading error');
+});
+
+test("Pro uses its bundled archive and keeps the active layout when a pending third-party load is revoked", async () => {
+  const id = "official.modern-dark";
+  const bytes = await readFile(new URL("../public/skins/modern-dark.wskin", import.meta.url));
+  installed.set(id, skin(id));
+  handler = async (url) => url === "/skins/modern-dark.wskin"
+    ? new Response(bytes)
+    : json({ defaultSkinId: "builtin.light", skins: [{ ...skin("sample.a"), author: "test", license: "MIT" }] });
+  authorization.setInstanceAuthorization(false);
+  const view = page({ timeoutMs: 3000 });
+  await view.initialize();
+  await view.select(id);
+  assert.equal(view.activeSkinId.value, id);
+  assert.equal(view.activeSkin.value?.workspace?.layout, "split");
+  assert.equal(document.documentElement.dataset.theme, "dark");
+  assert.equal(theme.hostTheme.value, "dark");
+  assert.equal(installed.get(id).version, "1.0.0", "a local collision must not replace the released archive");
+
+  authorization.setInstanceAuthorization(true);
+  await view.initialize();
+  const load = deferred();
+  globalThis.skinStorage.get = () => load.promise;
+  const pending = view.select("sample.a");
+  authorization.setInstanceAuthorization(false);
+  await pending;
+  load.resolve(skin("sample.a"));
+  await nextTurn();
+  assert.equal(view.activeSkinId.value, id);
+  assert.equal(root.dataset.wsSkin, id);
+  assert.equal(elements.has("webspeak-active-custom-skin"), true);
+});
+
+test("a fresh visitor uses Day Pro unless an instance default or a saved appearance takes precedence", async () => {
+  authorization.setInstanceAuthorization(false);
+  const bytes = await readFile(new URL("../public/skins/modern-light.wskin", import.meta.url));
+  const darkBytes = await readFile(new URL("../public/skins/modern-dark.wskin", import.meta.url));
+  let settings = { skins: [] };
+  handler = async url => {
+    if (url === "/skins/modern-light.wskin") return new Response(bytes);
+    if (url === "/skins/modern-dark.wskin") return new Response(darkBytes);
+    return json(settings);
+  };
+  const view = page({ timeoutMs: 3000 });
+  await view.initialize();
+  assert.equal(view.activeSkinId.value, "official.modern-light");
+  assert.equal(view.activeSkin.value?.workspace?.joinForm, "compact");
+
+  assert.equal(theme.hostTheme.value, "light");
+
+  settings = { skins: [], defaultSkinId: "official.modern-dark" };
+  await view.initialize();
+  assert.equal(view.activeSkinId.value, "official.modern-dark");
+  assert.equal(theme.hostTheme.value, "dark");
+  assert.equal(theme.getThemePreference(), undefined);
+
+  settings = { skins: [], defaultSkinId: "builtin.dark" };
+  await view.initialize();
+  assert.equal(view.activeSkinId.value, "builtin.dark");
+
+  await view.select("builtin.light");
+  await view.initialize();
+  assert.equal(view.activeSkinId.value, "builtin.light");
+  await view.select("builtin.dark");
+  await view.select("official.modern-light");
+  await view.initialize();
+  assert.equal(view.activeSkinId.value, "official.modern-light");
+  assert.equal(theme.hostTheme.value, "light");
+  assert.equal(theme.getThemePreference(), "dark");
 });
 
 test("an old built-in Classic selection falls back to the saved Day or Night preference", async () => {
@@ -114,7 +186,7 @@ test("an old built-in Classic selection falls back to the saved Day or Night pre
   assert.equal(view.activeSkinId.value, "builtin.dark");
   assert.equal(runtime.getStoredSkinId(), "builtin.dark");
   assert.equal(view.skinLoadError.value, null);
-  assert.deepEqual(view.catalogSkins.value.map(({ id }) => id), ["builtin.light", "builtin.dark"]);
+  assert.deepEqual(view.catalogSkins.value.map(({ id }) => id), ["builtin.light", "builtin.dark", "official.modern-light", "official.modern-dark"]);
 });
 
 test('revoking consent cancels an in-flight custom load and removes an already active skin', async () => {
@@ -191,7 +263,7 @@ test("the directory deadline includes a hanging JSON body and aborts its request
   await assert.rejects(catalog.listPublicSkins({ timeoutMs: 10 }), { name: "TimeoutError" });
   assert.equal(signal.aborted, true);
   body.resolve({ skins: [], defaultSkinId: "builtin.dark" }); await nextTurn();
-  assert.equal(catalog.getPublicDefaultSkinId(), "builtin.light");
+  assert.equal(catalog.getPublicDefaultSkinId(), "official.modern-light");
 });
 test("the package deadline includes a hanging archive body", async () => {
   const body = deferred(); let signal;
@@ -241,6 +313,20 @@ test("disposing a page settles its pending skin without publishing or persisting
   assert.equal(view.activeSkin.value, null);
   assert.deepEqual(writes, []);
 });
+test("selecting Pro during startup leaves the third-party directory available", async () => {
+  const directory = deferred();
+  const archive = await readFile(new URL("../public/skins/modern-dark.wskin", import.meta.url));
+  handler = async url => url === "/api/skins" ? directory.promise : new Response(archive);
+  const view = page({ timeoutMs: 3000 });
+  const opening = view.initialize();
+  await view.select("official.modern-dark");
+  directory.resolve(json({ skins: [{ ...skin("sample.a"), author: "test", license: "MIT" }] }));
+  for (let i = 0; i < 8 && !view.catalogSkins.value.some(entry => entry.id === "sample.a"); i++) await nextTurn();
+  await opening;
+  assert.equal(view.activeSkinId.value, "official.modern-dark");
+  assert.equal(view.catalogSkins.value.some(entry => entry.id === "sample.a"), true);
+});
+
 test("a manual choice wins over an unfinished page initialization", async () => {
   const response = deferred(); handler = () => response.promise;
   const view = page(), old = view.initialize();
@@ -250,11 +336,14 @@ test("a manual choice wins over an unfinished page initialization", async () => 
   assert.equal(view.skinReady.value, true);
   assert.deepEqual(writes.map(value => value.skinId), ["builtin.dark"]);
 });
-test("a removed instance default falls back to the day skin", async () => {
-  handler = async () => json({ skins: [], defaultSkinId: "community.illusia-voice" });
-  const view = page();
+test("a removed instance default falls back to Day Pro", async () => {
+  const archive = await readFile(new URL("../public/skins/modern-light.wskin", import.meta.url));
+  handler = async url => url === "/skins/modern-light.wskin"
+    ? new Response(archive)
+    : json({ skins: [], defaultSkinId: "community.illusia-voice" });
+  const view = page({ timeoutMs: 3000 });
   await view.initialize();
-  assert.equal(view.activeSkinId.value, "builtin.light");
+  assert.equal(view.activeSkinId.value, "official.modern-light");
   assert.equal(view.skinLoadError.value, null);
 });
 
@@ -284,7 +373,7 @@ test("an old KAAK download cannot shadow a same-ID installed package", async () 
   const requests = [];
   handler = async url => {
     requests.push(url);
-    if (url === "/api/skins") return json({ skins: [item] });
+    if (url === "/api/skins") return json({ skins: [item], defaultSkinId: "builtin.light" });
     return new Response(null, { status: 404 });
   };
   const view = page();

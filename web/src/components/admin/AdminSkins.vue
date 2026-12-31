@@ -87,7 +87,7 @@
           :class="`skin-preview--${skin.previewKind || 'custom'}`"
           ><img
             v-if="skin.previewUrl"
-            :src="skin.previewUrl"
+            :src="gatewayUrl(skin.previewUrl)"
             :alt="skinName(skin)"
           /><span v-else class="skin-miniature" aria-hidden="true"><i></i><i></i></span
           ><small>v{{ skin.version }}</small
@@ -116,7 +116,7 @@
           ><div class="skin-library-actions"
             ><a
               v-if="skin.previewUrl"
-              :href="skin.previewUrl"
+              :href="gatewayUrl(skin.previewUrl)"
               target="_blank"
               rel="noreferrer"
               class="text-link"
@@ -161,16 +161,18 @@
 </template>
 
 <script setup lang="ts">
+import { gatewayUrl } from "../../services/gateway.js";
 import { ref } from "vue";
 import Icon from "../Icon.vue";
 import AdminSkinStore from "./AdminSkinStore.vue";
 import type { useAdminSkins } from "../../composables/useAdminSkins.js";
+import { bundledSkinLabel } from "../../i18n/bundled-skins.js";
 import type { useAdminI18n } from "../../composables/useAdminI18n.js";
 import type { SkinCatalogEntry } from "../../services/skin-catalog.js";
 
 const props = defineProps<{
   model: ReturnType<typeof useAdminSkins>;
-  i18n: Pick<ReturnType<typeof useAdminI18n>, "tr">;
+  i18n: Pick<ReturnType<typeof useAdminI18n>, "tr" | "language">;
 }>();
 const skinFileInput = ref<HTMLInputElement | null>(null);
 const { skinEntries, skinLoading, skinUploading, removingSkinId, skinDefaultId, skinBusy,
@@ -181,11 +183,12 @@ const { tr } = props.i18n;
 function skinName(skin: SkinCatalogEntry): string {
   if (skin.id === "builtin.light") return tr("skinDay");
   if (skin.id === "builtin.dark") return tr("skinNight");
-  return skin.name;
+  return bundledSkinLabel(skin.id, props.i18n.language.value) ?? skin.name;
 }
 function skinDescription(skin: SkinCatalogEntry): string {
   if (skin.id === "builtin.light") return tr("skinDayDescription");
   if (skin.id === "builtin.dark") return tr("skinNightDescription");
+  if (bundledSkinLabel(skin.id, props.i18n.language.value)) return tr("skinProDescription");
   return skin.description || "";
 }
 </script>

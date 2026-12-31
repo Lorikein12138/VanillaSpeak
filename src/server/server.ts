@@ -1,4 +1,7 @@
+import { DEFAULT_SKIN_ID } from "../shared/skin-catalog.js";
 import express from "express";
+import { acceptsOrigin, frontendCors, needsFirstPartyContext } from "./frontend-origin.js";
+import { deploymentOrigin } from "../shared/deployment-origin.js";
 import { createServer as createHttpsServer } from "node:https";
 import { createServer as createHttpServer } from "node:http";
 import { readFileSync } from "node:fs";
@@ -36,6 +39,7 @@ export interface WebServerOptions {
   version?: string;
   logFile?: string;
   staticDir?: string;
+  frontendOrigin?: string;
   certDir?: string; // path to cert.pem + key.pem for HTTPS
   voiceBridgeOptions: VoiceBridgeOptions;
   adminService: AdminService;
@@ -57,6 +61,7 @@ const VISITOR_NUMBER_COOKIE = "webspeak_visitor_number";
 
 export function createWebServer(options: WebServerOptions): WebServer {
   const app = express();
+  const frontendOrigin = deploymentOrigin(options.frontendOrigin);
   const logger = options.logger.child({ component: "web" });
 
   let server: ReturnType<typeof createHttpsServer> | ReturnType<typeof createHttpServer>;
@@ -70,6 +75,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     server = createHttpServer(app);
   }
 
+  if (frontendOrigin) app.use("/api", frontendCors(frontendOrigin));
   const json = express.json({ limit: "100kb" });
   app.use((_request, response, next) => {
     response.set("X-Robots-Tag", NOINDEX);
@@ -96,14 +102,19 @@ export function createWebServer(options: WebServerOptions): WebServer {
   app.get("/api/public-config", async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     const acceleration = resolveAccelerationOptions(options.voiceBridgeOptions.acceleration);
-    let visitorNumber = readVisitorNumberCookie(request.header("cookie"));
-    if (visitorNumber === null && options.nextVisitorNumber) {
+    const frontendVisitor = needsFirstPartyContext(request, frontendOrigin);
+    let visitorNumber = frontendVisitor ? null : readVisitorNumberCookie(request.header("cookie"));
+    // Cross-site requests cannot return the Lax cookie. Only allocate on a first visit.
+    const assignVisitor = frontendVisitor ? request.query.visitor === "new" : visitorNumber === null;
+    if (assignVisitor && options.nextVisitorNumber) {
       try {
         visitorNumber = options.nextVisitorNumber();
-        response.setHeader(
-          "Set-Cookie",
-          `${VISITOR_NUMBER_COOKIE}=${visitorNumber}; Max-Age=31536000; Path=/; SameSite=Lax${options.certDir ? "; Secure" : ""}`,
-        );
+        if (!frontendVisitor) {
+          response.setHeader(
+            "Set-Cookie",
+            `${VISITOR_NUMBER_COOKIE}=${visitorNumber}; Max-Age=31536000; Path=/; SameSite=Lax${options.certDir ? "; Secure" : ""}`,
+          );
+        }
       } catch (error: unknown) {
         logger.warn({ err: error instanceof Error ? error.message : String(error) }, "Visitor number could not be assigned");
       }
@@ -133,6 +144,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
       ...publicConfig,
       target,
       targetPrefillBlocked,
+      ...(frontendVisitor ? { visitorStorage: "frontend" } : {}),
       ...(visitorNumber === null ? {} : { visitorNumber }),
       ...(visitorTotal === null ? {} : { visitorTotal }),
       accelerationAvailable: acceleration.length > 0,
@@ -147,7 +159,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
     response.setHeader("Cache-Control", "no-cache");
     response.json({
       skins: await options.skinRegistry?.list() ?? [],
-      defaultSkinId: await options.skinRegistry?.getDefaultSkinId() ?? "builtin.light",
+      defaultSkinId: await options.skinRegistry?.getDefaultSkinId() ?? DEFAULT_SKIN_ID,
     });
   });
 
@@ -226,7 +238,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
 
   app.post("/api/join-ticket", async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
-    if (!request.is("application/json") || !isSameOrigin(request)) {
+    if (!request.is("application/json") || !acceptsOrigin(request, frontendOrigin)) {
       response.status(403).json({ ok: false, code: "ORIGIN_REJECTED" });
       return;
     }
@@ -356,6 +368,7 @@ export function createWebServer(options: WebServerOptions): WebServer {
   app.use("/api/admin", createAdminRouter({
     service: options.adminService,
     sessions: adminSessions,
+    frontendOrigin,
     logger,
     getActiveSessions: () => voiceBridge.getActiveCount(),
     getPeakSessions: () => voiceBridge.getPeakCount(),
@@ -460,14 +473,4 @@ function readVisitorNumberCookie(header: string | undefined): number | null {
     return Number.isSafeInteger(number) && number > 0 ? number : null;
   }
   return null;
-}
-
-function isSameOrigin(request: express.Request): boolean {
-  const origin = request.header("origin");
-  const host = request.header("host");
-  try {
-    return Boolean(origin && host && new URL(origin).host === host);
-  } catch {
-    return false;
-  }
 }

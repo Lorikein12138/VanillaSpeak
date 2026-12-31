@@ -1,6 +1,7 @@
 import { PRODUCT_NAME } from "../../../src/shared/product.js";
 import { DEFAULT_WELCOME_TEXTS } from "../../../src/site-copy.js";
 import { computed, onScopeDispose, reactive, ref, type Ref } from "vue";
+import { fetchPublicConfig } from "../services/public-config.js";
 import { splitTeamSpeakTarget } from "../services/teamspeak-target.js";
 import { APP_VERSION } from "../services/app-version.js";
 import { setInstanceHiddenParts } from "../services/host-chrome.js";
@@ -66,24 +67,7 @@ export function useWebClientPublicConfig({
     const signal = AbortSignal.any([operation.signal, AbortSignal.timeout(10_000)]);
     const query = new URLSearchParams(location.search);
     try {
-      const response = await fetch("/api/public-config", { headers: { accept: "application/json" }, signal });
-      if (!response.ok) throw new Error("Public configuration unavailable");
-      const config = await response.json() as {
-        version?: unknown;
-        initialized?: unknown;
-        mobile?: unknown;
-        siteName?: unknown;
-        welcomeText?: unknown;
-        welcomeTextEn?: unknown;
-        welcomeTexts?: unknown;
-        accessMode?: unknown;
-        target?: unknown;
-        targetPrefillBlocked?: unknown;
-        visitorNumber?: unknown;
-        visitorTotal?: unknown;
-        accelerationRelays?: unknown;
-        hiddenHostParts?: unknown;
-      };
+      const config = await fetchPublicConfig(signal);
       signal.throwIfAborted();
       if (pending !== operation) return;
       if (!config || typeof config.initialized !== "boolean") throw new Error("Invalid public configuration");

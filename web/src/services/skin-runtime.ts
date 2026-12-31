@@ -1,11 +1,12 @@
 import { RETIRED_KAAK_ID } from "../../../src/shared/skin-catalog.js";
 import { isAppVersionCompatible } from "../../../src/shared/skin-store.js";
+import { gatewayUrl } from "./gateway.js";
 import { getInstalledSkin, saveInstalledSkin } from "./local-persistence.js";
 import { APP_VERSION } from "./app-version.js";
 import type { InstalledSkin } from "./skin-pack.js";
 import { applyTheme, getBuiltinSkinCss, getStoredTheme, isDarkTheme } from "./theme.js";
 import { scopeBuiltinThemeForCustomSkin } from "./skin-cascade.js";
-import { isInstanceSkinDisabled, isPublicSkinEnabled } from "./skin-catalog.js";
+import { getBundledSkinPackageUrl, isInstanceSkinDisabled, isPublicSkinEnabled } from "./skin-catalog.js";
 import { createSkinOperation, type SkinLoadOptions } from "./skin-operation.js";
 import { setSkinLayoutPackage } from "./skin-layout-runtime.js";
 import { canUseSkin } from './instance-authorization.js';
@@ -65,7 +66,8 @@ async function prepareAndActivate(id: string, expectedVersion: string | undefine
     storeSkinId(id);
     return null;
   }
-  let skin = await operation.wait(getInstalledSkin(id));
+  const bundledUrl = getBundledSkinPackageUrl(id);
+  let skin = bundledUrl ? null : await operation.wait(getInstalledSkin(id));
   if (isInstanceSkinDisabled(id) || (!isPublicSkinEnabled(id) && skin?.source !== "local")) {
     if (typeof localStorage !== "undefined") localStorage.removeItem("webspeak:skin-choice");
     return fallBackToBuiltin();
@@ -74,8 +76,8 @@ async function prepareAndActivate(id: string, expectedVersion: string | undefine
   if (id === RETIRED_KAAK_ID && !skin?.source) skin = null;
   if (!skin || (expectedVersion && skin.version !== expectedVersion)) {
     try {
-      const packageUrl = `/api/skins/${encodeURIComponent(id)}/package`;
-      const response = await operation.wait(fetch(packageUrl, { cache: "no-cache", signal: operation.signal }));
+      const packageUrl = bundledUrl ?? `/api/skins/${encodeURIComponent(id)}/package`;
+      const response = await operation.wait(fetch(gatewayUrl(packageUrl), { cache: "no-cache", signal: operation.signal }));
       if (!response.ok) throw new Error("Skin package is no longer available.");
       const archive = await operation.wait(response.blob());
       const file = new File([archive], `${id}.wskin`, { type: "application/octet-stream" });
@@ -84,7 +86,7 @@ async function prepareAndActivate(id: string, expectedVersion: string | undefine
       if (downloaded.id !== id) throw new Error("Skin package ID does not match its catalog entry.");
       if (expectedVersion && downloaded.version !== expectedVersion) throw new Error("Skin package version does not match its catalog entry.");
       skin = { ...downloaded, source: "instance" };
-      await operation.wait(saveInstalledSkin(skin, operation.signal).catch(() => undefined));
+      if (!bundledUrl) await operation.wait(saveInstalledSkin(skin, operation.signal).catch(() => undefined));
     } catch {
       operation.check();
       if (!skin || (expectedVersion && skin.version !== expectedVersion)) return fallBackToBuiltin();
@@ -104,7 +106,8 @@ async function prepareAndActivate(id: string, expectedVersion: string | undefine
     // previously selected day/night skin. Keep the document theme (used by the
     // independent admin appearance) but give unstyled public parts a light,
     // neutral fallback. A custom skin can opt into dark colors itself.
-    applyTheme(getStoredTheme());
+    const bundledTheme = bundledUrl ? (id === "official.modern-dark" ? "dark" : "light") : undefined;
+    applyTheme(bundledTheme ?? getStoredTheme());
     let baseStyle = document.getElementById(CUSTOM_BASE_STYLE_ID) as HTMLStyleElement | null;
     if (!baseStyle) {
       baseStyle = document.createElement("style");
@@ -112,7 +115,8 @@ async function prepareAndActivate(id: string, expectedVersion: string | undefine
       document.head.append(baseStyle);
     }
     baseStyle.dataset.skinPackage = skin.id;
-    baseStyle.textContent = scopeBuiltinThemeForCustomSkin(getBuiltinSkinCss("light"), "light", skin.id);
+    const baseTheme = bundledTheme ?? "light";
+    baseStyle.textContent = scopeBuiltinThemeForCustomSkin(getBuiltinSkinCss(baseTheme), baseTheme, skin.id);
     document.querySelectorAll<HTMLElement>(".ws-skin-root").forEach((clientRoot) => {
       clientRoot.dataset.wsSkin = skin!.id;
     });

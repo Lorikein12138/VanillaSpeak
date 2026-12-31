@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { SkinRegistry, SkinRegistryError } from "./skin-registry.js";
 
-    const manifest = {
+const manifest = {
   schemaVersion: 1,
   id: "sample-skin",
   name: "Sample skin",
@@ -70,21 +70,21 @@ test("custom skins can be enabled, disabled, and selected as the instance defaul
 
   const skin = await registry.save(archive, "sample-skin");
   assert.equal(skin.enabled, true);
-  assert.equal(await registry.getDefaultSkinId(), "builtin.light");
+  assert.equal(await registry.getDefaultSkinId(), "official.modern-light");
   await registry.setDefaultSkin("sample-skin");
   assert.equal(await registry.getDefaultSkinId(), "sample-skin");
 
   const disabled = await registry.setEnabled("sample-skin", false);
   assert.equal(disabled.enabled, false);
   assert.equal(await registry.readArchive("sample-skin"), null);
-  assert.equal(await registry.getDefaultSkinId(), "builtin.light");
+  assert.equal(await registry.getDefaultSkinId(), "official.modern-light");
   await assert.rejects(registry.setDefaultSkin("sample-skin"), (error: unknown) => error instanceof SkinRegistryError && error.code === "SKIN_DEFAULT_INVALID");
 
   await registry.setEnabled("sample-skin", true);
   assert.deepEqual(await registry.readArchive("sample-skin"), archive);
   await registry.setDefaultSkin("sample-skin");
   assert.equal(await registry.remove("sample-skin"), true);
-  assert.equal(await registry.getDefaultSkinId(), "builtin.light");
+  assert.equal(await registry.getDefaultSkinId(), "official.modern-light");
 });
 
 test("retired KAAK defaults fall back until the installed same-ID package is deliberately selected", async (context) => {
@@ -94,18 +94,18 @@ test("retired KAAK defaults fall back until the installed same-ID package is del
   const id = "community.kaak-voice";
   const settings = path.join(directory, "settings.json");
   await writeFile(settings, JSON.stringify({ defaultSkinId: id }));
-  assert.equal(await registry.getDefaultSkinId(), "builtin.light");
+  assert.equal(await registry.getDefaultSkinId(), "official.modern-light");
   const archive = createZip([
     ["manifest.json", Buffer.from(JSON.stringify({ ...manifest, id, content: undefined, preview: undefined }))],
     ["skin.css", Buffer.from('[data-ws-part="voice.member"] { color: teal; }')],
   ]);
   await registry.save(archive, id);
-  assert.equal(await registry.getDefaultSkinId(), "builtin.light");
+  assert.equal(await registry.getDefaultSkinId(), "official.modern-light");
   assert.deepEqual(await registry.readArchive(id), archive);
   await registry.setDefaultSkin(id);
   assert.equal(await registry.getDefaultSkinId(), id);
   await registry.setEnabled(id, false);
-  assert.equal(await registry.getDefaultSkinId(), "builtin.light");
+  assert.equal(await registry.getDefaultSkinId(), "official.modern-light");
 });
 
 test("server accepts validated declarative v2 layouts and rejects permissions or unregistered components", async (context) => {
@@ -394,15 +394,35 @@ test("skin registry rejects path traversal and mismatched local ZIP headers", as
   assert.deepEqual(await registry.list(), []);
 });
 
-test("the two built-in skins cannot be replaced or removed through the registry", async (context) => {
+test("bundled skins cannot be replaced or removed through the registry", async (context) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "webspeak-skin-builtins-"));
   context.after(() => rm(directory, { recursive: true, force: true }));
   const registry = new SkinRegistry(directory);
-  for (const id of ["builtin.light", "builtin.dark"]) {
+  for (const id of ["builtin.light", "builtin.dark", "official.modern-light", "official.modern-dark"]) {
+    await registry.setDefaultSkin(id);
+    assert.equal(await registry.getDefaultSkinId(), id);
     await assert.rejects(registry.save(Buffer.alloc(22), id), (error: unknown) => error instanceof SkinRegistryError && error.code === "SKIN_BUILTIN_PROTECTED");
     await assert.rejects(registry.remove(id), (error: unknown) => error instanceof SkinRegistryError && error.code === "SKIN_BUILTIN_PROTECTED");
     await assert.rejects(registry.setEnabled(id, false), (error: unknown) => error instanceof SkinRegistryError && error.code === "SKIN_BUILTIN_PROTECTED");
   }
+});
+
+test("a stored package using a newly reserved Pro ID is preserved but no longer served", async (context) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "webspeak-skin-reserved-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const id = "official.modern-light";
+  const archive = Buffer.alloc(22, 1);
+  const filename = path.join(directory, id + ".wskin");
+  await writeFile(filename, archive);
+  await writeFile(path.join(directory, id + ".json"), JSON.stringify({
+    ...manifest, id, installedAt: 1, enabled: true, previewUrl: `/api/skins/${id}/preview`, previewMimeType: "image/png",
+  }));
+  await writeFile(path.join(directory, id + ".preview"), Buffer.alloc(4, 1));
+  const registry = new SkinRegistry(directory);
+  assert.deepEqual(await registry.list(), []);
+  assert.equal(await registry.readArchive(id), null);
+  assert.equal(await registry.readPreview(id), null);
+  assert.deepEqual(await readFile(filename), archive);
 });
 
 function createZip(files: Array<[string, Buffer]>): Buffer {

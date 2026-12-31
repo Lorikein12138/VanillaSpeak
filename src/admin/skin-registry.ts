@@ -1,5 +1,5 @@
 import { parseSkinWorkspacePolicy, type SkinWorkspacePolicy } from "../shared/skin-workspace.js";
-import { BUILTIN_SKIN_IDS, RETIRED_KAAK_ID, type SkinCatalogEntry as SharedSkinCatalogEntry } from "../shared/skin-catalog.js";
+import { BUILTIN_SKIN_IDS, DEFAULT_SKIN_ID, RETIRED_KAAK_ID, type SkinCatalogEntry as SharedSkinCatalogEntry } from "../shared/skin-catalog.js";
 import { compileSkinCss, SkinCssValidationError, type SkinCssSchemaVersion } from "../shared/skin-css.js";
 import { parseSkinLayoutJson } from "../shared/skin-layout.js";
 import {
@@ -93,7 +93,7 @@ export class SkinRegistry {
     for (const filename of names.filter((item) => item.endsWith(".json"))) {
       try {
         const value: unknown = JSON.parse(await readFile(path.join(this.directory, filename), "utf8"));
-        if (!isCatalogEntry(value) || filename !== `${value.id}.json`) continue;
+        if (!isCatalogEntry(value) || isBuiltinSkinId(value.id) || filename !== `${value.id}.json`) continue;
         const archiveInfo = await stat(path.join(this.directory, `${value.id}.wskin`)).catch(() => null);
         if (!archiveInfo?.isFile() || archiveInfo.size < 22 || archiveInfo.size > MAX_ARCHIVE_BYTES) continue;
         entries.push({ ...value, enabled: value.enabled !== false });
@@ -174,7 +174,7 @@ export class SkinRegistry {
     await Promise.all([archive, catalog, preview].map((file) => unlink(file).catch((error: unknown) => {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
     })));
-    if (wasDefault) await this.setDefaultSkin("builtin.light");
+    if (wasDefault) await this.setDefaultSkin(DEFAULT_SKIN_ID);
     return true;
   }
 
@@ -185,7 +185,7 @@ export class SkinRegistry {
     const wasDefault = await this.getDefaultSkinId() === id;
     const updated = { ...entry, enabled };
     await writeAtomicJson(path.join(this.directory, `${id}.json`), updated);
-    if (!enabled && wasDefault) await this.setDefaultSkin("builtin.light");
+    if (!enabled && wasDefault) await this.setDefaultSkin(DEFAULT_SKIN_ID);
     return updated;
   }
 
@@ -193,13 +193,13 @@ export class SkinRegistry {
     try {
       const value: unknown = JSON.parse(await readFile(path.join(this.directory, "settings.json"), "utf8"));
       const id = value && typeof value === "object" ? (value as Record<string, unknown>).defaultSkinId : null;
-      if (typeof id !== "string") return "builtin.light";
-      if (id === RETIRED_KAAK_ID && (value as Record<string, unknown>).builtinPolicyVersion !== 2) return "builtin.light";
+      if (typeof id !== "string") return DEFAULT_SKIN_ID;
+      if (id === RETIRED_KAAK_ID && (value as Record<string, unknown>).builtinPolicyVersion !== 2) return DEFAULT_SKIN_ID;
       if (isBuiltinSkinId(id)) return id;
       const entry = (await this.list()).find((skin) => skin.id === id && skin.enabled);
-      return entry ? id : "builtin.light";
+      return entry ? id : DEFAULT_SKIN_ID;
     } catch {
-      return "builtin.light";
+      return DEFAULT_SKIN_ID;
     }
   }
 
