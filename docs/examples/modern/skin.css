@@ -1,3 +1,23 @@
+:root {
+  --skin-color-overlay: var(--scrim, rgba(36, 27, 21, 0.55));
+  --skin-color-text-disabled: var(--ws-color-text-disabled);
+  --skin-color-border-subtle: var(--ws-color-border);
+  --skin-color-accent-pressed: var(--action-pressed, var(--ws-color-accent-hover));
+  --skin-channel-selection: var(--ws-color-accent-soft);
+  --skin-knob: var(--ws-color-surface-raised);
+  --skin-shadow-card: none;
+  --skin-shadow-elevated-card: none;
+  --skin-shadow-raised: var(--popover-shadow, var(--ws-shadow-raised));
+  --skin-shadow-overlay: var(--popover-shadow, var(--ws-shadow-overlay));
+  --skin-focus-ring: 0 0 0 2px var(--focus, var(--ws-color-accent));
+  --skin-color-success-soft: color-mix(in srgb, var(--ws-color-success) 12%, transparent);
+  --skin-color-warning-soft: color-mix(in srgb, var(--ws-color-warning) 12%, transparent);
+  --skin-color-danger-soft: color-mix(in srgb, var(--ws-color-danger) 12%, transparent);
+  background-color: var(--ws-color-canvas);
+  color: var(--ws-color-text-primary);
+  font-family: var(--ws-font-sans);
+}
+
 /* ------------------------------------------------------------------ */
 /* 2. Shared typography and controls                                   */
 /* ------------------------------------------------------------------ */
@@ -277,12 +297,10 @@
   justify-self: end;
   padding: 30px 28px 24px;
   border: 1px solid var(--ws-color-border);
-  border-radius: 22px;
+  border-radius: 20px;
   background: var(--ws-color-surface);
   color: var(--ws-color-text-primary);
-  box-shadow:
-    0 1px 2px rgba(23, 32, 36, 0.03),
-    0 18px 44px -16px rgba(23, 32, 36, 0.09);
+  box-shadow: 0 20px 52px color-mix(in srgb, var(--shadow-color, #241b15) 9%, transparent);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -298,9 +316,7 @@
   margin: 0 auto 14px;
   border-radius: 13px;
   overflow: hidden;
-  box-shadow:
-    0 6px 18px -6px color-mix(in srgb, var(--ws-color-accent) 28%, transparent),
-    0 2px 5px rgba(0, 0, 0, 0.07);
+  box-shadow: none;
 }
 
 :root[data-ws-page="home"] .join-card .join-card-logo img {
@@ -308,13 +324,13 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transform: scale(1.06);
 }
 
 :root[data-ws-page="home"] .join-card h2 {
   margin: 0;
   text-align: center;
-  font-size: 21px;
+  font-family: var(--heading-font, Georgia, serif);
+  font-size: 26px;
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.25;
@@ -325,21 +341,21 @@
   max-width: 320px;
   margin: 6px auto 18px;
   text-align: center;
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.48;
   color: var(--ws-color-text-secondary);
 }
 
 :root[data-ws-page="home"] .join-card .compact-field-group {
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--ws-color-field) 58%, var(--ws-color-surface));
-  border-color: var(--ws-color-border);
+  border-radius: 8px;
+  background: var(--ws-color-surface-raised);
+  border-color: var(--ws-color-border-strong);
 }
 
 :root[data-ws-page="home"] .join-card .compact-field:focus-within {
   background: var(--ws-color-surface);
   border-color: var(--ws-color-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ws-color-accent) 16%, transparent);
+  box-shadow: var(--skin-focus-ring);
 }
 
 :root[data-ws-page="home"] .join-card :is(.compact-field input, .inset-input, .compact-select):is(:focus, :focus-visible) {
@@ -466,33 +482,39 @@
 }
 
 :root[data-ws-page="home"] .join-card .inset-group {
-  background: var(--ws-color-field);
-  border-color: var(--skin-color-border-subtle);
+  border-radius: 8px;
+  background: var(--ws-color-surface-raised);
+  border-color: var(--ws-color-border-strong);
 }
 
 :root[data-ws-page="home"] .join-card .connect-button {
   width: 100%;
-  height: 46px;
-  min-height: 46px;
+  min-height: 44px;
   margin-top: 0;
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--ws-color-accent);
   color: var(--ws-color-on-accent);
   font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.01em;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: none;
 }
 
 :root[data-ws-page="home"] .join-card .connect-button:hover:not(:disabled) {
   background: var(--ws-color-accent-hover);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: none;
   transform: none;
 }
 
 :root[data-ws-page="home"] .join-card .connect-button:active:not(:disabled) {
   background: var(--skin-color-accent-pressed);
   transform: scale(0.988);
+}
+
+:root[data-ws-page="home"] .join-card .connect-button:disabled {
+  border-color: var(--ws-color-border);
+  background: var(--ws-color-field);
+  color: var(--ws-color-text-secondary);
+  opacity: 1;
 }
 
 :root[data-ws-page="home"] .join-card .cancel-connect-button {
@@ -530,7 +552,6 @@
 @media (max-width: 740px) {
   :root[data-ws-page="home"] .join-card {
     padding: 24px 18px 20px;
-    border-radius: 20px;
   }
   :root[data-ws-page="home"] .join-card .field-wrap input,
   :root[data-ws-page="home"] .join-card .inset-input,
@@ -1088,6 +1109,7 @@
 }
 :root .ws-server-heading h2 {
   margin: 0;
+  font-family: var(--heading-font, Georgia, serif);
   font-size: 16px;
   line-height: 1.3;
   font-weight: 700;
@@ -1635,6 +1657,7 @@
   align-items: center;
   gap: 8px;
   margin: 0;
+  font-family: var(--heading-font, Georgia, serif);
   font-size: 21px;
   font-weight: 700;
   letter-spacing: -0.015em;
@@ -1806,6 +1829,7 @@
 }
 :root .ws-voice-heading h2 {
   margin: 0;
+  font-family: var(--heading-font, Georgia, serif);
   font-size: 14px;
   font-weight: 600;
   color: var(--ws-color-text-primary);
@@ -4846,7 +4870,7 @@
 }
 
 :root [data-ws-part="home.form"] .inset-input:focus-visible {
-  color: var(--ws-color-accent, var(--accent, #0c766e));
+  box-shadow: inset 0 -2px var(--focus, var(--ws-color-accent));
 }
 
 :root [data-ws-part="home.form"] .inset-pwd-wrap {

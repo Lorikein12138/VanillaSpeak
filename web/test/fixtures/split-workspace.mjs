@@ -5,6 +5,24 @@ export async function checkSplitWorkspace(f, { nextTick, until, visible, expect,
   await until(() => f.catalogSkins.value.some(skin => skin.id === "test.css-stage"), "instance skin catalog");
   if (!query.has("defaultPro")) await f.onSkinChange(id);
   await until(() => f.activeSkinId.value === id && visible(selector(".disclosure-trigger")), "compact form");
+  const site = getComputedStyle(document.documentElement);
+  const skin = getComputedStyle(selector(".ws-skin-root"));
+  const token = (style, key) => style.getPropertyValue(key).trim().toLowerCase();
+  for (const [semantic, brand] of [
+    ["--ws-color-canvas", "--canvas"],
+    ["--ws-color-surface", "--surface"],
+    ["--ws-color-text-primary", "--ink"],
+    ["--ws-color-accent", "--action"],
+  ]) {
+    expect(token(skin, semantic) === token(site, brand), `Pro palette mismatch for ${semantic}`);
+  }
+  const canvas = document.createElement("canvas").getContext("2d");
+  const color = value => { canvas.fillStyle = value; return canvas.fillStyle; };
+  const card = getComputedStyle(selector(".join-card"));
+  expect(color(card.backgroundColor) === color(token(site, "--surface")), "Pro join card uses a different surface");
+  expect(card.borderRadius === "20px" && card.boxShadow.includes("52px"), "Pro join card has different chrome");
+  expect(skin.fontFamily.includes("Source Sans 3"), "Pro body font differs from the site");
+  expect(getComputedStyle(selector(".join-card h2")).fontFamily.includes("Source Serif 4"), "Pro card heading uses a different font");
   const more = selector(".disclosure-trigger");
   const port = selector("#server-port");
   port.focus();
@@ -39,6 +57,9 @@ export async function checkSplitWorkspace(f, { nextTick, until, visible, expect,
   f.voiceState.connected = true;
   f.mobileSection.value = mobile ? "channels" : "chat";
   await until(() => visible(selector(".ws-split-shell")), "split layout");
+  const header = getComputedStyle(selector(".ws-split-header"));
+  const headerToken = mobile ? "--canvas" : "--surface";
+  expect(color(header.backgroundColor) === color(token(site, headerToken)), "Pro workspace header uses a different surface");
   expect(f.activeStage.value === "chat", "unexpected initial stage");
   expect(selector(".ws-voice-member")?.dataset.wsMemberId === "1", "self not first in split panel");
   f.screenShareError.value = "Screen capture denied";
