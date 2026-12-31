@@ -14,4 +14,4 @@ node --import tsx --test web/src/services/skin-pack.test.ts src/admin/skin-regis
 
 提交源码和 `web/public/skins/modern-{light,dark}.wskin`。已发布包有变化时同步递增目录版本，便于浏览器更新缓存。
 
-第三方作者可在自己的开放皮肤中复用[工作区策略](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.8/docs/SKIN_DEVELOPMENT.md#可选分栏工作区与紧凑连接表单--split-workspace-and-compact-join-form)，使用独立 ID 和版本。包内的私有类选择器可能随客户端变化，建议优先使用文档公开的 `data-ws-part`。
+第三方作者可在自己的开放皮肤中复用[工作区策略](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/blob/v0.3.9/docs/SKIN_DEVELOPMENT.md#可选分栏工作区与紧凑连接表单--split-workspace-and-compact-join-form)，使用独立 ID 和版本。包内的私有类选择器可能随客户端变化，建议优先使用文档公开的 `data-ws-part`。

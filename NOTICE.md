@@ -24,6 +24,8 @@ WebSpeak 的版权及贡献归属原作者与贡献者。VanillaSpeak 的修改�
 
 - 2026-12-31 · VanillaSpeak 同步 WebSpeak [v0.3.8](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.8)（[源提交](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/e008a077e195ab94cbe9ab3d87300e71323b4ea1)）的语音传输、TeamSpeak 防洪管理、分离部署和Pro 布局，将日间 Pro 设为默认，并保留已有外观选择、SEO 与品牌设置。 VanillaSpeak incorporated upstream voice transport, TeamSpeak flood protection, split deployment, and Pro layouts with Day Pro as the default while retaining existing appearance selections, SEO, and branding.
 
+- 2026-12-31 · VanillaSpeak 同步 WebSpeak [v0.3.9](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.9)（[源提交](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/a5ce8662fccab1d689a9482e9de5ebb6f5e3feba)），修复默认勾选“记住身份”时刷新页面可能更换 UID 的问题。VanillaSpeak adopted the upstream fix for restoring saved and imported TeamSpeak identities when the default remember setting is in effect.
+
 ## 贡献者 · Contributors
 
 感谢协议 SDK 作者、代码与文档贡献者，以及独立皮肤的原始作者。Thanks to the SDK author, code and documentation contributors, and original skin authors.
