@@ -10,6 +10,9 @@ export function isBrandingSlot(value: unknown): value is BrandingSlot {
   return value === "logo" || value === "favicon";
 }
 
+export const brandingPath = (slot: BrandingSlot) => "/brand/" + slot;
+export const brandingVersionUrl = (slot: BrandingSlot, version: string) => brandingPath(slot) + "?v=" + version;
+
 export function defaultBrandingView(): BrandingView {
   return {
     logo: { url: DEFAULT_BRANDING_URL, customized: false },
@@ -25,10 +28,11 @@ export function parseBrandingView(value: unknown): BrandingView {
   function readAsset(slot: BrandingSlot, input: unknown): BrandingAsset {
     const { url, customized } = readRecord(input);
     if (typeof url !== "string" || typeof customized !== "boolean") throw new Error("INVALID_ADMIN_RESPONSE");
-    const expected = customized
-      ? new RegExp("^/brand/" + slot + "\\?v=[0-9a-f]{64}$").test(url) && url.length === ("/brand/" + slot + "?v=").length + 64
+    const version = url.slice(-64);
+    const valid = customized
+      ? /^[0-9a-f]{64}$/.test(version) && url === brandingVersionUrl(slot, version)
       : url === DEFAULT_BRANDING_URL;
-    if (!expected) throw new Error("INVALID_ADMIN_RESPONSE");
+    if (!valid) throw new Error("INVALID_ADMIN_RESPONSE");
     return { url, customized };
   }
   const input = readRecord(value);

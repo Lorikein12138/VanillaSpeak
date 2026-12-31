@@ -1,3 +1,4 @@
+import { migrateLegacySkinChoice, skinKeys } from "./skin-preferences.js";
 import { preferenceStorage } from "./preference-storage.js";
 export type ThemeMode = "light" | "dark";
 
@@ -7,7 +8,6 @@ import lightCss from "../skins/builtin/light/skin.css?inline";
 import darkManifest from "../skins/builtin/dark/manifest.json";
 import darkCss from "../skins/builtin/dark/skin.css?inline";
 
-const THEME_KEY = "webspeak:theme";
 const SKIN_STYLE_ELEMENT_ID = "webspeak-active-built-in-skin";
 const LIGHT_THEME_COLOR = "#F7F4EC";
 const DARK_THEME_COLOR = "#211F1B";
@@ -23,13 +23,11 @@ export function getBuiltinSkinCss(theme: ThemeMode): string {
 }
 
 export function getThemePreference(): ThemeMode | undefined {
-  try {
-    const choice = localStorage.getItem("webspeak:skin-choice");
-    if (choice === "builtin.light" || choice === "builtin.dark") return choice === "builtin.dark" ? "dark" : "light";
-    const stored = localStorage.getItem(THEME_KEY);
-    if (stored === "light" || stored === "dark") return stored;
-    if (stored === "system") return resolveLegacySystemTheme();
-  } catch { /* Optional storage. */ }
+  const choice = preferenceStorage.getItem(skinKeys.legacy);
+  if (choice === "builtin.light" || choice === "builtin.dark") return choice === "builtin.dark" ? "dark" : "light";
+  const stored = preferenceStorage.getItem(skinKeys.theme);
+  if (stored === "light" || stored === "dark") return stored;
+  if (stored === "system") return resolveLegacySystemTheme();
 }
 
 export function resolveLegacySystemTheme(): ThemeMode {
@@ -80,9 +78,9 @@ export function applyTheme(theme: ThemeMode, options: { preserveCustomSkins?: bo
 }
 
 export function saveTheme(theme: ThemeMode, options: { preserveCustomSkins?: boolean } = {}): void {
-  preferenceStorage.setItem(THEME_KEY, theme);
-  preferenceStorage.removeItem("webspeak:skin-choice");
-  if (!options.preserveCustomSkins) preferenceStorage.removeItem("webspeak:third-party-skin:v2");
+  preferenceStorage.setItem(skinKeys.theme, theme);
+  preferenceStorage.removeItem(skinKeys.legacy);
+  if (!options.preserveCustomSkins) preferenceStorage.removeItem(skinKeys.choice);
   applyTheme(theme, options);
 }
 
@@ -94,10 +92,11 @@ export function nextTheme(theme: ThemeMode): ThemeMode {
   return isDarkTheme(theme) ? "light" : "dark";
 }
 
+migrateLegacySkinChoice();
 const initialPreference = getThemePreference();
 if (initialPreference) saveTheme(initialPreference, { preserveCustomSkins: true });
 else applyTheme("light");
 
 if (typeof window !== "undefined") window.addEventListener("storage", event => {
-  if (event.key === THEME_KEY || event.key === null) applyTheme(getThemePreference() ?? "light", { preserveCustomSkins: true });
+  if (event.key === skinKeys.theme || event.key === null) applyTheme(getThemePreference() ?? "light", { preserveCustomSkins: true });
 });

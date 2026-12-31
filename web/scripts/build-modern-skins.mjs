@@ -28,7 +28,7 @@ for (const rule of appearance.nodes) {
 }
 
 for (const mode of ["light", "dark"]) {
-  const { file, ...entry } = FIRST_PARTY_SKIN_PACKAGES.find(item => item.file === "modern-" + mode + ".wskin");
+  const { file, previewKind: _previewKind, ...entry } = FIRST_PARTY_SKIN_PACKAGES.find(item => item.file === "modern-" + mode + ".wskin");
   const color = Object.fromEntries(Object.entries(paletteTokens).map(([key, token]) => {
     const value = brandTokens[mode].get(token) ?? brandTokens.light.get(token);
     if (!value) throw new Error(`Missing VanillaSpeak color token --${token} for ${mode}`);

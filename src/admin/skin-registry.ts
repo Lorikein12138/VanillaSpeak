@@ -1,5 +1,5 @@
 import { parseSkinWorkspacePolicy, type SkinWorkspacePolicy } from "../shared/skin-workspace.js";
-import { BUILTIN_SKIN_IDS, DEFAULT_SKIN_ID, RETIRED_KAAK_ID, type SkinCatalogEntry as SharedSkinCatalogEntry } from "../shared/skin-catalog.js";
+import { isBuiltinSkinId, DEFAULT_SKIN_ID, RETIRED_KAAK_ID, type SkinCatalogEntry as SharedSkinCatalogEntry } from "../shared/skin-catalog.js";
 import { compileSkinCss, SkinCssValidationError, type SkinCssSchemaVersion } from "../shared/skin-css.js";
 import { parseSkinLayoutJson } from "../shared/skin-layout.js";
 import {
@@ -32,8 +32,7 @@ const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 const MAX_FONT_BYTES = 4 * 1024 * 1024;
 const MAX_SKINS = 50;
 const MAX_TOTAL_ARCHIVES = 200 * 1024 * 1024;
-export { BUILTIN_SKIN_IDS } from "../shared/skin-catalog.js";
-const BUILTIN_SKIN_ID_SET = new Set<string>(BUILTIN_SKIN_IDS);
+export { BUILTIN_SKIN_IDS, isBuiltinSkinId } from "../shared/skin-catalog.js";
 const EOCD_SIGNATURE = 0x06054b50;
 const CENTRAL_SIGNATURE = 0x02014b50;
 const LOCAL_SIGNATURE = 0x04034b50;
@@ -77,10 +76,6 @@ export class SkinRegistryError extends Error {
     super(message);
     this.name = "SkinRegistryError";
   }
-}
-
-export function isBuiltinSkinId(id: string): boolean {
-  return BUILTIN_SKIN_ID_SET.has(id);
 }
 
 export class SkinRegistry {

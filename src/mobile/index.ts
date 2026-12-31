@@ -1,3 +1,4 @@
+import { defaultBrandingView } from "../shared/branding.js";
 import { PRODUCT_NAME } from "../shared/product.js";
 import { DEFAULT_SKIN_ID } from "../shared/skin-catalog.js";
 import express from "express";
@@ -47,6 +48,10 @@ app.get("/api/public-config", (_request, response) => {
     accelerationRelays: [],
     mobile: true,
   });
+});
+app.get("/api/site-branding", (_request, response) => {
+  response.setHeader("Cache-Control", "no-store");
+  response.json(defaultBrandingView());
 });
 app.get("/api/skins", (_request, response) => {
   response.setHeader("Cache-Control", "no-cache");

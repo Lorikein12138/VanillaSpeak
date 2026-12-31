@@ -820,6 +820,8 @@
                         type="button"
                         class="ws-icon-button ws-pin-control"
                         :title="t('managePinnedApps')"
+                        data-ws-library-menu
+                        aria-haspopup="dialog"
                         :aria-label="t('managePinnedApps')"
                         :aria-expanded="pinPopoverOpen && pinPopoverAppId === app.id"
                         @click.stop="togglePinPopover($event.currentTarget as HTMLElement, app.id)"
@@ -829,6 +831,8 @@
                       v-if="!pinnedVoicePanelApps.length"
                       type="button"
                       class="ws-add-pin"
+                      data-ws-library-menu
+                      aria-haspopup="dialog"
                       :aria-label="t('managePinnedApps')"
                       :aria-expanded="pinPopoverOpen"
                       @click.stop="togglePinPopover($event.currentTarget as HTMLElement)"
@@ -1871,7 +1875,7 @@
       :toolbar-target="skinPluginToolbar?.element ?? pluginToolbarTarget"
       :rail-target="mobileWorkspaceNavigation || splitWorkspace ? null : resolvedPluginRailTarget"
       :grouped-rail="builtinWorkspace"
-      :presentation="mobileWorkspaceNavigation ? 'dialog' : skinPluginToolbar?.presentation ?? (OFFICIAL_SKIN_IDS.has(activeSkinId) ? 'drawer-below' : 'dialog')"
+      :presentation="mobileWorkspaceNavigation ? 'dialog' : skinPluginToolbar?.presentation ?? (isBuiltinSkinId(activeSkinId) ? 'drawer-below' : 'dialog')"
       :hide-toolbar="mobileWorkspaceNavigation"
       :external-shortcuts="splitWorkspace"
       :plugin-rail-layout="railPluginLayout"
@@ -2017,7 +2021,8 @@
 </template>
 
 <script setup lang="ts">
-import { preferenceStorage } from "../services/preference-storage.js";
+import { skinKeys } from "../services/skin-preferences.js";
+import { getSavedLanguage, LANGUAGE_KEY, preferenceStorage, storeLanguage } from "../services/preference-storage.js";
 import { observeMobileViewport } from "../services/mobile-viewport.js";
 import { resolvePluginRailTarget } from "../services/plugin-rail-target.js";
 import { computed, h, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef, watch } from "vue";
@@ -2064,6 +2069,7 @@ import "../styles/split-workspace.css";
 import JoinForm from "../components/web-client/JoinForm.vue";
 import ChatPanel from "../components/web-client/ChatPanel.vue";
 import { siteBranding } from "../services/site-branding.js";
+import { isSiteLanguage } from "../../../src/site-copy.js";
 import { PRODUCT_NAME } from "../../../src/shared/product.js";
 import ExtensionPreferences from "../components/ExtensionPreferences.vue";
 import VisitorCount from "../components/web-client/VisitorCount.vue";
@@ -2086,8 +2092,8 @@ import { useWebClientChannels, type TreeChannel } from "../composables/useWebCli
 import { useWebClientConnection } from "../composables/useWebClientConnection.js";
 import { useWebClientMembers } from "../composables/useWebClientMembers.js";
 import PluginPanel from "../components/PluginPanel.vue";
-import { openPluginLibrary } from "../services/host-chrome.js";
-import { OFFICIAL_SKIN_IDS, thirdPartyAllowed } from "../services/instance-authorization.js";
+import { focusHostButton, openPluginLibrary } from "../services/host-chrome.js";
+import { thirdPartyAllowed } from "../services/instance-authorization.js";
 import { pluginTranslations } from "../i18n/plugins.js";
 import { hostChromeCopy } from "../i18n/host-chrome.js";
 import HostChrome from "../components/HostChrome.vue";
@@ -2105,8 +2111,9 @@ import { isQuickServerAddressLabel, quickServerTargetKey, quickServerTargetsEqua
 import { orderRailPluginOptions, orderRailServers, railPluginOptionEffectivePinned, type RailPluginOption } from "../services/rail-layout.js";
 import { requestIdentityProviderLogin as dispatchIdentityProviderLogin } from "../services/identity-provider.js";
 import type { InstalledSkin, SkinHomeCopy } from "../services/skin-pack.js";
+import { isBuiltinSkinId } from "../../../src/shared/skin-catalog.js";
 import { BUILTIN_DARK_SKIN, BUILTIN_LIGHT_SKIN } from "../services/skin-runtime.js";
-import { applyTheme, getStoredTheme, hostTheme } from "../services/theme.js";
+import { hostTheme } from "../services/theme.js";
 import { createScreenWakeLockController, getScreenWakeLockApi, type ScreenWakeLockController, type ScreenWakeLockSnapshot } from "../services/screen-wake-lock.js";
 import { createMobileAwayController, type MobileAwayController } from "../services/mobile-away.js";
 import { resolvePlatform, readPlatformSignals, type PlatformProfile } from "../services/platform-profile.js";
@@ -2409,7 +2416,7 @@ async function focusActiveSkinSwitcher() {
 const publicSkin = usePublicSkin({ activeSkin, appVersion: () => appVersion.value });
 const { activeSkinId, skinReady, skinLoadError, installedSkins, catalogSkins,
   select: onSkinChange, initialize: initializeSkin, switchToBuiltIn, switchToBuiltInAfterLoadError } = publicSkin;
-const headerSkinId = computed(() => OFFICIAL_SKIN_IDS.has(activeSkinId.value)
+const headerSkinId = computed(() => isBuiltinSkinId(activeSkinId.value)
   ? activeSkinId.value : hostTheme.value === "dark" ? BUILTIN_DARK_SKIN : BUILTIN_LIGHT_SKIN);
 // Initialize the skin before registering the sizing watcher: watch sources
 // are evaluated synchronously even when their callbacks use flush: "post".
@@ -2419,7 +2426,8 @@ const splitWorkspace = computed(() => activeSkin.value?.workspace?.layout === "s
 const compactForm = computed(() => activeSkin.value?.workspace?.joinForm === "compact");
 const splitDesktop = computed(() => splitWorkspace.value && !isMobileViewport.value);
 const splitMembers = computed(() => [...currentMembers.value].sort((a, b) => Number(Boolean(b.isSelf)) - Number(Boolean(a.isSelf))));
-provide(nativeMemberAvatars, computed(() => builtinWorkspace.value || splitWorkspace.value));
+const useNativeAvatars = computed(() => builtinWorkspace.value || splitWorkspace.value);
+provide(nativeMemberAvatars, useNativeAvatars);
 const workspaceShell = ref<HTMLElement | null>(null);
 const mobileAudioHostTarget = ref<HTMLElement | null>(null);
 const mobileDiagHostTarget = ref<HTMLElement | null>(null);
@@ -2500,9 +2508,10 @@ function isPluginAppOpen(id: string): boolean {
   return Boolean(pluginPanelRef.value?.isAppOpen(id));
 }
 function openPluginLibraryFromPopover(): void {
+  const anchor = pinPopoverAnchor.value;
   pinPopoverOpen.value = false;
   if (mobileWorkspaceNavigation.value) openMobilePluginLibrary();
-  else pluginPanelRef.value?.openLibrary();
+  else pluginPanelRef.value?.openLibrary(() => anchor instanceof HTMLButtonElement && focusHostButton(anchor));
 }
 function memberChannelName(clientId: number): string {
   return memberChannels.value.find((item) => item.members.some((member) => member.id === clientId))?.name ?? currentChannelName.value;
@@ -2521,7 +2530,7 @@ const skinOptions = computed<SkinOption[]>(() => [
   { value: BUILTIN_DARK_SKIN, label: appearanceCopy(language.value).night, icon: "moon" },
   ...catalogSkins.value.flatMap((skin) => {
     const label = bundledSkinLabel(skin.id, language.value);
-    return label ? [{ value: skin.id, label, icon: "compass" }] : [];
+    return label ? [{ value: skin.id, label, icon: skin.previewKind === "day" ? "sun" : skin.previewKind === "night" ? "moon" : "compass" }] : [];
   }),
 ]);
 const extensionSkinOptions = computed<SkinOption[]>(() => [
@@ -2677,7 +2686,7 @@ function initialServerTarget() {
 }
 
 function persistLanguage() {
-  preferenceStorage.setItem("webspeak:language", language.value);
+  storeLanguage(language.value);
   void saveLocalPreferences({ schemaVersion: 1, language: language.value });
 }
 
@@ -2699,7 +2708,7 @@ const screenShareControls = useWebClientScreenShare({
   t,
 });
 const { settingsOpen: screenShareSettingsOpen, errorText: screenShareErrorText } = screenShareControls;
-const defaultDesktopWorkspace = computed(() => !isMobileViewport.value && OFFICIAL_SKIN_IDS.has(activeSkinId.value));
+const defaultDesktopWorkspace = computed(() => !isMobileViewport.value && isBuiltinSkinId(activeSkinId.value));
 const memberSharingState = { screenShareActive, screenShareStarting, screenShareViewingStreamId, settingsOpen: screenShareSettingsOpen };
 const {
   channelTree,
@@ -3845,15 +3854,13 @@ onMounted(() => {
   screenWakeLockController = createScreenWakeLockController(getScreenWakeLockApi(), document, state => { screenWakeLockState.value = state; });
   if (shouldKeepScreenAwake.value) screenWakeLockController.enable();
   stopViewportObservation = observeMobileViewport(window, value => Object.assign(mobileViewport, value));
-  // The selected skin is applied to this public root, never to the admin DOM.
-  applyTheme(getStoredTheme());
   browserError.value = checkSupport() ?? "";
   void voiceWorkspace.restore(async () => {
     const [, , , preferences] = await Promise.all([loadPublicConfig(), initializeSkin(), loadSavedServers(), loadLocalPreferences()]);
     return { preferences, recent: [...recentServers.value] };
   }, (snapshot) => {
     const { preferences, recent } = snapshot;
-    if (!preferenceStorage.getItem("webspeak:language") && (preferences.language === "zh" || preferences.language === "en" || preferences.language === "de" || preferences.language === "ru" || preferences.language === "ja")) language.value = preferences.language;
+    if (!getSavedLanguage() && isSiteLanguage(preferences.language)) language.value = preferences.language;
     if (!nickname.value.trim()) nickname.value = preferences.lastNickname || recent[0]?.nickname || "";
     const hasInvite = ["invite", "server", "target", "tsHost", "tsPort", "channel"].some(key => query.has(key));
     if (voiceWorkspace.active.value && !hasInvite && accessMode.value === "open"
@@ -3928,7 +3935,7 @@ async function clearBrowserData(): Promise<void> {
     accelerationRelayId.value = "";
     identityMaterial.value = "";
     rememberIdentity.value = false;
-    for (const key of ["webspeak:nickname", "webspeak:language", "webspeak:theme", "webspeak:active-skin", "webspeak:skin-choice", "webspeak:input-device", "webspeak:output-device", REMEMBER_IDENTITY_KEY]) preferenceStorage.removeItem(key);
+    for (const key of ["webspeak:nickname", LANGUAGE_KEY, ...Object.values(skinKeys), "webspeak:input-device", "webspeak:output-device", REMEMBER_IDENTITY_KEY]) preferenceStorage.removeItem(key);
     language.value = getInitialLanguage();
 
     await clearStoredLocalData();
@@ -3968,7 +3975,7 @@ function avatarStyle(name: string, isSelf = false, avatar = ""): Record<string, 
   let hash = 0;
   for (let index = 0; index < name.length; index++) hash = name.charCodeAt(index) + ((hash << 5) - hash);
   const color = isSelf ? avatarColors[0] : avatarColors[Math.abs(hash) % avatarColors.length];
-  if (builtinWorkspace.value) {
+  if (useNativeAvatars.value) {
     return {
       background: `color-mix(in srgb, ${color} 14%, var(--ws-color-surface))`,
       color: `color-mix(in srgb, ${color} 65%, var(--ws-color-text-primary))`,

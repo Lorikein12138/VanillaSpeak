@@ -48,7 +48,7 @@
       <section v-show="visible" ref="windowElement" id="ws-plugin-window" class="ws-plugin-window" data-ws-part="host.plugins.overlay" :data-ws-state="docked ? 'docked' : 'floating'" :class="{ 'is-maximized': !docked && maximized, 'is-dragging': dragging }" :style="docked ? undefined : position" :role="docked ? 'region' : 'dialog'" :aria-label="current && appView ? current.manifest.name : tr('title')" tabindex="-1" @keydown.esc.stop="minimize">
         <header v-show="!docked" ref="titlebarElement" class="ws-plugin-titlebar" :title="docked || maximized ? undefined : ui.move" @pointerdown="startDrag" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag" @lostpointercapture="endDrag" @dblclick="toggleMaximize">
           <span class="ws-plugin-mark" aria-hidden="true">◈</span>
-          <div class="ws-plugin-window-title"><strong>{{ current && appView ? current.manifest.name : tr('title') }}</strong><small>{{ current && appView ? `v${current.manifest.version}` : "VanillaSpeak" }}</small></div>
+          <div class="ws-plugin-window-title"><strong>{{ current && appView ? current.manifest.name : tr('title') }}</strong><small>{{ current && appView ? `v${current.manifest.version}` : PRODUCT_NAME }}</small></div>
           <div class="ws-plugin-window-controls" @pointerdown.stop @dblclick.stop>
             <button type="button" :title="ui.minimize" :aria-label="ui.minimize" @click="minimize"><svg viewBox="0 0 24 24"><path d="M5 17h14" /></svg></button>
             <button v-if="!docked" type="button" :title="maximized ? ui.restore : ui.maximize" :aria-label="maximized ? ui.restore : ui.maximize" @click="toggleMaximize"><svg viewBox="0 0 24 24"><path :d="maximized ? 'M8 4h12v12M4 8h12v12H4z' : 'M5 5h14v14H5z'" /></svg></button>
@@ -103,6 +103,7 @@
   />
 </template>
 <script setup lang="ts">
+import { PRODUCT_NAME } from '../../../src/shared/product.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import Icon from './Icon.vue';
 import PluginAppIcon from './web-client/PluginAppIcon.vue';
@@ -215,6 +216,8 @@ watch([() => props.stageTarget, visible], ([target, shown], _, cleanup) => {
     applyDockStyle({
       left: box.left + 'px', top: box.top + 'px',
       width: box.width + 'px', height: box.height + 'px',
+      // The dock is teleported to body. Mirror the stage corners independently of scroll clipping.
+      borderRadius: targetStyle.borderRadius,
       clipPath: `inset(${top - box.top}px ${box.right - right}px ${box.bottom - bottom}px ${left - box.left}px)`,
     });
   }
@@ -442,10 +445,11 @@ function openApp(id: string): void {
   dialogLibrary.value = false;
   void launch(id);
 }
-function openLibrary(): void {
+function openLibrary(restore?: () => boolean): void {
   if (!thirdPartyAllowed.value || !props.connected || !props.sessionToken) return;
-  if (props.presentation === 'dialog') openLibraryDialog();
-  else openDrawer();
+  returnFocus = restore;
+  if (props.presentation !== 'dialog' && isHostPartVisuallyReachable('host.plugins.launcher')) openDrawer();
+  else openLibraryDialog();
 }
 function toggleShortcut(id: string, event: MouseEvent) {
   if (!thirdPartyAllowed.value || !props.connected || !props.sessionToken || busy.value) return;
@@ -663,13 +667,7 @@ watch(thirdPartyAllowed, allowed => {
 watch(() => props.language, appearance); watch(theme, appearance); watch(theme, publishThemeTokens);
 // Trusted recovery entry (host chrome / skin menu) keeps the application
 // library reachable when a skin hides the toolbar launcher.
-watch(pluginLibraryRequests, () => {
-  const restore = takePluginLibraryReturnFocus();
-  if (!thirdPartyAllowed.value || !props.connected || !props.sessionToken) return;
-  returnFocus = restore;
-  if (props.presentation !== 'dialog' && isHostPartVisuallyReachable('host.plugins.launcher')) openDrawer();
-  else openLibraryDialog();
-});
+watch(pluginLibraryRequests, () => openLibrary(takePluginLibraryReturnFocus()));
 watch([toolbar, () => props.toolbarTarget], ([element, target]) => {
   fallbackAvoidance?.dispose();
   fallbackAvoidance = undefined;

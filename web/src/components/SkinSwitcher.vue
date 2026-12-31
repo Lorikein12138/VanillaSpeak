@@ -63,7 +63,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import Icon from "./Icon.vue";
 import { vFitSwitcher } from "../services/switcher-placement.js";
-import { BUILTIN_SKIN_IDS } from "../../../src/shared/skin-catalog.js";
+import { isBuiltinSkinId } from "../../../src/shared/skin-catalog.js";
 import { focusHostButton } from "../services/host-chrome.js";
 
 export interface SkinOption {
@@ -88,7 +88,7 @@ const emit = defineEmits<{
   preferences: [trigger: HTMLElement | null];
 }>();
 
-const options = computed(() => props.options.filter(({ value }) => BUILTIN_SKIN_IDS.some(id => id === value)));
+const options = computed(() => props.options.filter(({ value }) => isBuiltinSkinId(value)));
 const selectedOption = computed(() => options.value.find((option) => option.value === props.modelValue) ?? options.value[0] ?? {
   value: props.modelValue,
   label: props.menuLabel,

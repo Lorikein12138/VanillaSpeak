@@ -57,14 +57,14 @@ import { hostTheme, saveTheme } from "../services/theme.js";
 import Icon from "../components/Icon.vue";
 import LanguageSwitcher from "../components/LanguageSwitcher.vue";
 import SkinSwitcher, { type SkinOption } from "../components/SkinSwitcher.vue";
+import type { SiteLanguage as Language } from "../../../src/site-copy.js";
+import { getSavedLanguage, storeLanguage } from "../services/preference-storage.js";
 import { saveLocalPreferences } from "../services/local-persistence.js";
 import { BUILTIN_DARK_SKIN, BUILTIN_LIGHT_SKIN } from "../services/skin-runtime.js";
 
-type Language = "zh" | "en" | "de" | "ru" | "ja";
 interface DemoMessage { id: number; author: string; time: string; text: string; zhText?: string; enText?: string; ruText?: string; jaText?: string; mine: boolean }
 type Tab = "channel" | "server";
-const storedLanguage = localStorage.getItem("webspeak:language");
-const language = ref<Language>(storedLanguage === "en" || storedLanguage === "de" || storedLanguage === "ru" || storedLanguage === "ja" ? storedLanguage : "zh");
+const language = ref<Language>(getSavedLanguage() ?? "zh");
 const copy = computed(() => language.value === "zh" ? zh : language.value === "de" ? de : language.value === "ru" ? ru : language.value === "ja" ? ja : en);
 const activeSkinId = computed(() => hostTheme.value === "dark" ? BUILTIN_DARK_SKIN : BUILTIN_LIGHT_SKIN);
 const skinOptions = computed<SkinOption[]>(() => [
@@ -97,7 +97,7 @@ const tabs = computed(() => [{ id: "channel" as const, label: copy.value.channel
 const selectedChannel = computed(() => channels.find((channel) => channel.id === selectedChannelId.value) ?? channels[0]);
 const visibleMessages = computed(() => activeTab.value === "channel" ? messages.value : []);
 
-function persistLanguage() { localStorage.setItem("webspeak:language", language.value); void saveLocalPreferences({ schemaVersion: 1, language: language.value }); }
+function persistLanguage() { storeLanguage(language.value); void saveLocalPreferences({ schemaVersion: 1, language: language.value }); }
 function selectChannel(id: string) { selectedChannelId.value = id; activeTab.value = "channel"; }
 function toggleSpeaking() { speakingId.value = speakingId.value ? "" : selectedChannel.value.members[0]?.id ?? ""; }
 function messageText(message: DemoMessage): string { return language.value === "zh" ? message.zhText ?? message.text : language.value === "ru" ? message.ruText ?? message.enText ?? message.text : language.value === "ja" ? message.jaText ?? message.enText ?? message.text : message.enText ?? message.text; }

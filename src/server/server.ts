@@ -385,8 +385,8 @@ export function createWebServer(options: WebServerOptions): WebServer {
     clientIp,
   }));
 
-  registerBrandingRoutes(app, options.adminService, options.staticDir);
-  registerSeoFrontend(app, options.staticDir, () => options.adminService.getSeoSettings(), () => options.adminService.getBranding());
+  registerBrandingRoutes(app, options.adminService.site, options.staticDir);
+  registerSeoFrontend(app, options.staticDir, options.adminService.site, options.skinRegistry);
 
   voiceBridge.attach(server);
 

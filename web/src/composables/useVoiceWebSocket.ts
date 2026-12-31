@@ -21,7 +21,7 @@ import { createVoiceConnection } from "../voice/connection.js";
 import { createVoiceCommands } from "../voice/commands.js";
 import { createVoiceSessionState } from "../voice/session-state.js";
 import {
-  CHANNEL_SOUND_SLOTS, DEFAULT_CHANNEL_SOUND_MANIFEST, channelSoundSlotFor, channelSoundUrlFor, loadChannelSoundManifest,
+  CHANNEL_SOUND_SLOTS, DEFAULT_CHANNEL_SOUND_MANIFEST, channelSoundSlotFor, channelSoundUrlFor, defaultChannelPromptUrl, loadChannelSoundManifest,
   type ChannelSoundSlot,
 } from "../voice/notification-sounds.js";
 import { applySavedMemberVolumes } from "../voice/member-volume-preferences.js";
@@ -64,7 +64,6 @@ import {
 export type { ScreenShareOutputSettings, ScreenShareCaptureStats, ScreenSharePeerStats, ScreenShareWebRtcStats } from "../voice/screen-share.js";
 import { parseServerMessage } from "../../../src/shared/server-messages.js";
 import { decodeVoiceBatch, decodeVoiceV5Frame, VOICE_BATCH_TAG, VOICE_V5_FRAME_TAG } from "../../../src/shared/voice-audio.js";
-import { channelSoundDefaultUrl } from "../../../src/shared/channel-sounds.js";
 import type { ChatMessage, ChannelEventCause } from "../../../src/shared/voice-models.js";
 import { CHANNEL_SWITCH_REPLY_TIMEOUT_MS, type ClientCommandPayloads, type ClientCommandType } from "../../../src/shared/client-commands.js";
 export type { ScreenShareStreamDescription as ScreenShareStream, ScreenShareViewerDescription as ScreenShareViewer, ScreenSharePeerSignal as ScreenShareSignal } from "../../../src/shared/screen-share.js";
@@ -2081,7 +2080,7 @@ export function useVoiceWebSocket(options?: { platform?: PlatformProfile | (() =
   async function loadSlotPrompt(ctx: AudioContext, slot: ChannelSoundSlot): Promise<AudioBuffer | null> {
     const manifest = channelSoundManifest;
     const primary = channelSoundUrlFor(slot, manifest);
-    const fallback = channelSoundDefaultUrl(manifest.defaultLanguage, slot);
+    const fallback = defaultChannelPromptUrl(manifest.defaultLanguage, slot);
     const buffer = await loadChannelPrompt(ctx, primary);
     return buffer || primary === fallback ? buffer : loadChannelPrompt(ctx, fallback);
   }

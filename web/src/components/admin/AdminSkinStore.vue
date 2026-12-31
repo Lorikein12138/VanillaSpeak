@@ -39,11 +39,12 @@
       </article>
     </div>
     <p v-else-if="storeCatalog && !storeLoading" class="skin-library-empty">{{ tr('skinStoreEmpty') }}</p>
-    <p v-if="storeCatalog" class="skin-store-source">{{ tr('skinStoreLoadedAt') }} {{ new Date(storeCatalog.fetchedAt).toLocaleString() }} · WebSpeak {{ storeCatalog.appVersion }}</p>
+    <p v-if="storeCatalog" class="skin-store-source">{{ tr('skinStoreLoadedAt') }} {{ new Date(storeCatalog.fetchedAt).toLocaleString() }} · {{ PRODUCT_NAME }} {{ storeCatalog.appVersion }}</p>
   </section>
 </template>
 
 <script setup lang="ts">
+import { PRODUCT_NAME } from "../../../../src/shared/product.js";
 import Icon from "../Icon.vue";
 import { SKIN_STORE_REPOSITORY } from "../../../../src/shared/skin-store.js";
 import type { useAdminSkins } from "../../composables/useAdminSkins.js";

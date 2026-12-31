@@ -4,6 +4,7 @@ import { mkdtemp, rm, mkdir, copyFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createServer } from "node:net";
+import { SkinRegistry } from "../admin/skin-registry.js";
 import { createWebServer } from "./server.js";
 import { AdminService } from "../admin/admin-service.js";
 import { WebSpeakDatabase } from "../persistence/database.js";
@@ -37,7 +38,8 @@ async function fixture(t: TestContext) {
   assert.ok(address && typeof address !== "string");
   const port = address.port;
   await new Promise<void>(resolve => reservation.close(() => resolve()));
-  const gateway = createWebServer({ port, logger, adminService: service, staticDir,
+  const skinRegistry = new SkinRegistry(path.join(directory, "skins"));
+  const gateway = createWebServer({ skinRegistry, port, logger, adminService: service, staticDir,
     voiceBridgeOptions: { joinTickets: new JoinTicketStore() } });
   await gateway.start();
   t.after(async () => { await gateway.stop(); database.close(); await rm(directory, { recursive: true, force: true }); });
@@ -56,7 +58,7 @@ async function fixture(t: TestContext) {
     assert.equal((await admin("/change-password", { newPassword: "seo-fixture-password" }, first.cookie, first.csrf)).status, 200);
     return login("seo-fixture-password");
   }
-  return { database, service, request, admin, login, authorize, origin };
+  return { database, service, skinRegistry, request, admin, login, authorize, origin };
 }
 
 test("SEO API enforces real admin, bootstrap, same-origin and CSRF guards", async t => {
@@ -150,6 +152,21 @@ test("native HTTP homepage metadata follows saved bilingual configuration immedi
   const disabled = await f.request("/");
   assert.equal(disabled.headers.get("x-robots-tag"), noindex);
   assert.match(await disabled.text(), /property="og:image" content="https:\/\/voice.example.com\/card.png\?a=1&amp;b=2"/);
+});
+
+test("skin paint hints follow the instance default only on the public client", async t => {
+  const { skinRegistry, request } = await fixture(t);
+  await skinRegistry.setDefaultSkin("official.modern-dark");
+  for (const path of ["/", "/join?server=example.com"]) {
+    const response = await request(path);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.match(await response.text(), /name="webspeak-default-skin" content="official.modern-dark"/);
+  }
+  for (const path of ["/admin", "/demo"]) {
+    assert.doesNotMatch(await (await request(path)).text(), /official\.modern-dark/);
+  }
+  skinRegistry.getDefaultSkinId = async () => { throw new Error("directory unavailable"); };
+  assert.equal((await request("/")).status, 200);
 });
 
 test("private and unknown routes suppress homepage SEO without disrupting resources or API", async t => {

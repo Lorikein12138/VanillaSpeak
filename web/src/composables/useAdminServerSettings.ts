@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "../../../src/shared/product.js";
 import { onScopeDispose, reactive, ref, watch, type Ref } from "vue";
 import { DEFAULT_WELCOME_TEXTS } from "../../../src/site-copy.js";
 import type { AdminSettings } from "../../../src/shared/admin-responses.js";
@@ -14,7 +15,7 @@ interface Options { api: AdminApi; errorMessage: Ref<string>; errorText(code?: s
 
 function emptyForm() {
   return { address: "", port: "", serverPassword: "", passwordAction: "keep" as SecretAction, hasPassword: false,
-    accessMode: "fixed" as "fixed" | "open", siteName: "WebSpeak", welcomeText: "", welcomeTextEn: "", welcomeTextDe: "", welcomeTextRu: "", welcomeTextJa: "",
+    accessMode: "fixed" as "fixed" | "open", siteName: PRODUCT_NAME, welcomeText: "", welcomeTextEn: "", welcomeTextDe: "", welcomeTextRu: "", welcomeTextJa: "",
     welcomeDefaults: { ...DEFAULT_WELCOME_TEXTS }, webRtcPublicHost: "", webRtcIpv6Enabled: false, webRtcStunServer: "", webRtcEnabled: false, webRtcUdpStart: 40000, webRtcUdpEnd: 40099,
     voiceProfile: "auto" as "auto" | "legacy" | "adaptive", voiceTurnUrls: "", voiceTurnSecret: "", voiceTurnSecretAction: "keep" as SecretAction,
     hasVoiceTurnSecret: false, voiceTurnTtlSeconds: 21600, voiceOpusWs: true, voiceJitterMaxMs: 300,

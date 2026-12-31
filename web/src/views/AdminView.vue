@@ -335,7 +335,7 @@
 </template>
 
 <script setup lang="ts">
-import { preferenceStorage } from "../services/preference-storage.js";
+import { getSavedLanguage, preferenceStorage, storeLanguage } from "../services/preference-storage.js";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { gatewayOrigin } from "../services/gateway.js";
 import { createAdminApi, isAdminRequestCancelled, type AdminApiError as ApiError } from "../services/admin-api.js";
@@ -378,8 +378,7 @@ function acknowledgeFlood() {
   showFloodNotice.value = false;
   preferenceStorage.setItem(floodNoticeKey, "seen");
 }
-const storedLanguage = preferenceStorage.getItem("webspeak:language");
-const language = ref<SiteLanguage>(storedLanguage === "en" || storedLanguage === "de" || storedLanguage === "ru" || storedLanguage === "ja" ? storedLanguage : typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("ru") ? "ru" : typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("ja") ? "ja" : "zh");
+const language = ref<SiteLanguage>(getSavedLanguage() ?? (typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("ru") ? "ru" : typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("ja") ? "ja" : "zh"));
 const i18n = useAdminI18n(language);
 const { tr, formatDate, formatUptime, eventName, errorText } = i18n;
 const themeSkinId = computed(() => hostTheme.value === "dark" ? "builtin.dark" : "builtin.light");
@@ -592,7 +591,7 @@ async function dismissLegacyNotice() {
   } catch (error) { if (request.isCurrent()) report(error); }
   finally { request.finish(); }
 }
-function persistLanguage() { preferenceStorage.setItem("webspeak:language", language.value); }
+function persistLanguage() { storeLanguage(language.value); }
 </script>
 
 <style scoped src="../styles/admin.css"></style>

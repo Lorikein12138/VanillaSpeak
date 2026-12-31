@@ -3,11 +3,14 @@ import { createPinia } from "pinia";
 import { createRouter, createWebHistory } from "vue-router";
 import { bootstrapPlatform } from "./platform/bootstrap.js";
 import App from "./App.vue";
+import bundledSkins from "virtual:webspeak-skins";
+import { registerBundledSkins } from "./services/skin-preload.js";
 import "./styles/design-tokens.css";
 import "./styles/official-ui.css";
 import "./styles/admin-official.css";
 import "./services/theme.js";
 import "./styles/appearance.css";
+import { getSavedLanguage } from "./services/preference-storage.js";
 import { appearanceCopy } from "./i18n/appearance.js";
 import { refreshSiteBranding } from "./services/site-branding.js";
 import { createSeoHead } from "./services/seo-head.js";
@@ -50,9 +53,7 @@ const applySeoHead = createSeoHead(document);
 router.afterEach((to, _from, failure) => {
   if (failure) return;
   void refreshSiteBranding();
-  let stored: string | null = null;
-  try { stored = localStorage.getItem("webspeak:language"); } catch { /* Optional storage. */ }
-  const language = stored === "en" || stored === "de" || stored === "ru" || stored === "ja" ? stored : "zh";
+  const language = getSavedLanguage() ?? "zh";
   const administration = { zh: "管理控制台", en: "Admin console", de: "Verwaltung", ru: "Управление", ja: "管理コンソール" };
   const demo = { zh: "演示", en: "Demo", de: "Demo", ru: "Демо", ja: "デモ" };
   const title = to.name === "admin" ? administration[language] : to.name === "demo" ? demo[language] : appearanceCopy(language).joinTitle;
@@ -64,6 +65,8 @@ router.afterEach((to, _from, failure) => {
 void bootstrapPlatform(mountApp);
 
 function mountApp(): void {
+  const route = router.resolve(location.pathname).name;
+  registerBundledSkins(bundledSkins, route === "webclient" || route === "join");
   const app = createApp(App);
   app.use(createPinia());
   app.use(router);

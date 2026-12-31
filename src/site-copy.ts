@@ -1,4 +1,9 @@
-export type SiteLanguage = "zh" | "en" | "de" | "ru" | "ja";
+export const SITE_LANGUAGES = ["zh", "en", "de", "ru", "ja"] as const;
+export type SiteLanguage = typeof SITE_LANGUAGES[number];
+
+export function isSiteLanguage(value: unknown): value is SiteLanguage {
+  return SITE_LANGUAGES.some(language => language === value);
+}
 
 /**
  * Built-in welcome-page templates. An empty administrator value always falls

@@ -24,22 +24,23 @@ export const FIRST_PARTY_SKIN_PACKAGES = [
     name: "日间模式Pro",
     description: "A light split workspace with adjustable panels and a compact connection form.",
     file: "modern-light.wskin",
+    previewKind: "day" as const,
   },
   {
     id: "official.modern-dark",
     name: "夜间模式Pro",
     description: "A dark split workspace with adjustable panels and a compact connection form.",
     file: "modern-dark.wskin",
+    previewKind: "night" as const,
   },
 ].map(entry => ({
   ...entry,
   author: "OddTurtleHead & WebSpeak Project",
-  version: "1.0.2",
+  version: "1.0.3",
   license: "AGPL-3.0-only",
   minAppVersion: "0.3.8",
 }));
 
-export const BUILTIN_SKIN_IDS = ["builtin.light", "builtin.dark", ...FIRST_PARTY_SKIN_PACKAGES.map(skin => skin.id)] as const;
 export const RETIRED_KAAK_ID = "community.kaak-voice";
 
 export const BUILTIN_SKIN_CATALOG: SkinCatalogEntry[] = [
@@ -69,3 +70,13 @@ export const BUILTIN_SKIN_CATALOG: SkinCatalogEntry[] = [
   },
   ...FIRST_PARTY_SKIN_PACKAGES.map(({ file, ...entry }) => ({ ...entry, builtIn: true, installedAt: 0 })),
 ];
+
+export function getBundledSkin(id: string) {
+  return FIRST_PARTY_SKIN_PACKAGES.find(entry => entry.id === id);
+}
+
+export const BUILTIN_SKIN_IDS = BUILTIN_SKIN_CATALOG.map(entry => entry.id);
+const builtinIds = new Set(BUILTIN_SKIN_IDS);
+export function isBuiltinSkinId(id: string): boolean {
+  return builtinIds.has(id);
+}
