@@ -77,7 +77,12 @@ test("the standard member panel uses the same spacer display and hides only empt
 function mount(t, initialStream = null, memberAvatar = () => "") {
   const listeners = new Set(), starts = [], storage = new Map(); let exits = 0, ui;
   class Element {}
-  class Video extends Element { srcObject = null; volume = 1; plays = 0; paused = true; async play() { this.plays++; this.paused = false; } }
+  class Video extends Element {
+    srcObject = null; volume = 1; plays = 0; paused = true; resets = 0;
+    async play() { this.plays++; this.paused = false; }
+    pause() { this.paused = true; }
+    load() { assert.equal(this.srcObject, null); assert.ok(this.paused); this.resets++; }
+  }
   const doc = { fullscreenElement: null, addEventListener: (_event, fn) => listeners.add(fn), removeEventListener: (_event, fn) => listeners.delete(fn), async exitFullscreen() { exits++; doc.fullscreenElement = null; for (const fn of listeners) fn(); } };
   for (const [key, value] of Object.entries({ HTMLElement: Element, HTMLVideoElement: Video, document: doc, localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) } })) {
     const original = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -85,7 +90,7 @@ function mount(t, initialStream = null, memberAvatar = () => "") {
     t.after(() => { if (original) Object.defineProperty(globalThis, key, original); else delete globalThis[key]; });
   }
   const viewing = shallowRef(true), stream = shallowRef(initialStream), volume = shallowRef(.4), streams = [];
-  const app = renderer.createApp({ setup() { ui = useWebClientScreenShare({ streams, delivery: { screenShareGateway: shallowRef(true) }, viewing, viewingStreamId: shallowRef("s"), remoteStream: stream, remoteVolume: volume, error: shallowRef(""), errorCode: shallowRef(""), startScreenShare: async (...args) => starts.push(args), joinScreenShare() {}, leaveScreenShare() {}, nickname: shallowRef("Self"), avatarStyle: () => ({}), memberAvatar, t: key => key }); return () => null; } });
+  const app = renderer.createApp({ setup() { ui = useWebClientScreenShare({ streams, delivery: { screenShareGateway: shallowRef(true), screenShareActive: shallowRef(false) }, viewing, viewingStreamId: shallowRef("s"), remoteStream: stream, remoteVolume: volume, error: shallowRef(""), errorCode: shallowRef(""), startScreenShare: async (...args) => starts.push(args), joinScreenShare() {}, leaveScreenShare() {}, nickname: shallowRef("Self"), avatarStyle: () => ({}), memberAvatar, t: key => key }); return () => null; } });
   app.mount({});
   return { ui, app, doc, viewing, stream, volume, streams, starts, storage, listeners, exits: () => exits, video: () => markRaw(new Video()), player: () => markRaw(new Element()) };
 }
@@ -97,10 +102,15 @@ test("a newly mounted or replaced video receives the existing stream and volume"
     assert.equal(first.srcObject, media); assert.equal(first.volume, .4); assert.equal(first.plays, 1);
     const second = f.video(); f.ui.setVideoElement(second); await nextTick();
     assert.equal(first.srcObject, null); assert.equal(second.srcObject, media); assert.equal(second.volume, .4);
+    assert.equal(first.resets, 1);
     f.volume.value = .7; await nextTick(); assert.equal(second.volume, .7);
     assert.equal(second.plays, 1, "volume changes must not restart playback");
     f.ui.setVideoElement(second); await nextTick();
     assert.equal(second.plays, 1, "a repeated Vue ref callback must not rebind playback");
+    f.stream.value = null;
+    assert.equal(second.resets, 1, "release the decoder without waiting for another render");
+    f.ui.setVideoElement(null);
+    assert.equal(second.resets, 1, "unmount is idempotent");
   } finally { f.app.unmount(); }
 });
 
@@ -399,6 +409,7 @@ test("the local share preview exposes a fullscreen toggle alongside stop sharing
     screenShareControls: {}, leaveScreenShare() {}, avatarInitial: name => name[0], t: key => key,
   }));
   assert.match(html, /class="stage-panel-preview-actions"/);
+  assert.match(html, /data-ws-part="voice\.screen-preview\.settings"[^>]*aria-label="screenShareSettings"/);
   assert.match(html, /data-ws-part="voice\.screen-preview\.fullscreen"[^>]*aria-label="screenShareFullscreen"[^>]*title="screenShareFullscreen"/);
   assert.match(html, /M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5/);
   assert.match(html, /data-ws-part="voice\.screen-preview\.stop"[^>]*>[\s\S]*?stopScreenShare/);
@@ -442,13 +453,81 @@ test("the share form defaults to 1080p60, honors disabled sound and uses automat
     f.ui.resolutionPreset.value = "2160p";
     f.ui.codec.value = "av1";
     f.ui.audioKbps.value = 0;
-    f.ui.autoDowngrade.value = false;
+    f.ui.adaptive.value = "off";
     f.ui.preference.value = "detail";
     await f.ui.startWithSettings();
     assert.deepEqual(f.starts[1], [false, { maxWidth: 3840, maxHeight: 2160, maxFrameRate: 60, codec: "av1",
       preference: "detail", autoDowngrade: false }]);
     assert.equal(f.storage.get("webspeak:screen-share-audio"), "0");
     assert.equal(f.storage.get("webspeak:screen-share-codec"), "av1");
+  } finally { f.app.unmount(); }
+});
+
+test("both lightweight clients start with normal share settings, including source resolution and disabled audio", async t => {
+  const { createShareControls } = await vite.ssrLoadModule("/src/lite/share-controls.ts");
+  const f = mount(t);
+  const starts = [];
+  const lite = () => createShareControls(key => key, async (...args) => starts.push(args), () => false, () => false, async () => false);
+  try {
+    lite().start();
+    await f.ui.startWithSettings();
+    assert.deepEqual(starts[0], f.starts[0]);
+    assert.equal(starts[0][1].maxFrameRate, 60);
+    assert.equal(starts[0][1].maxHeight, 1080);
+    f.ui.resolutionPreset.value = "2160p";
+    f.ui.codec.value = "av1";
+    f.ui.audioKbps.value = 256;
+    f.ui.bitratePreset.value = "12";
+    f.ui.adaptive.value = "off";
+    f.ui.preference.value = "detail";
+    await f.ui.startWithSettings();
+    lite().start();
+    assert.deepEqual(starts[1], f.starts[1]);
+    assert.equal(starts[1][1].maxWidth, 3840);
+    assert.equal(starts[1][1].audioBitrate, 256000);
+    f.ui.resolutionPreset.value = "source";
+    f.ui.bitratePreset.value = "auto";
+    f.ui.audioKbps.value = 0;
+    await f.ui.startWithSettings();
+    lite().start();
+    assert.deepEqual(starts[2], [false, { maxFrameRate: 60, codec: "av1", preference: "detail", autoDowngrade: false }]);
+    assert.equal(f.storage.get("webspeak:screen-share-adaptive"), "false");
+    f.ui.adaptive.value = "fps";
+    f.ui.preference.value = "balanced";
+    await f.ui.startWithSettings();
+    lite().start();
+    assert.deepEqual(starts[3], [false, { maxFrameRate: 60, codec: "av1", preference: "balanced", autoDowngrade: true, onlyReduceFrameRate: true }]);
+    for (const key of f.storage.keys()) f.storage.set(key, "unknown");
+    lite().start();
+    assert.deepEqual(starts[4], starts[0]);
+  } finally { f.app.unmount(); }
+});
+
+test("a live settings dialog applies sender controls without starting another capture", async t => {
+  const { default: Dialog } = await vite.ssrLoadModule("/src/components/web-client/ScreenShareSettingsDialog.vue");
+  const f = mount(t);
+  try {
+    const calls = [];
+    f.ui.delivery.screenShareActive.value = true;
+    f.ui.delivery.updateScreenShareQuality = async request => calls.push(request) > 1;
+    await nextTick();
+    f.ui.settingsOpen.value = true;
+    const html = await renderToString(createSSRApp(Dialog, { model: f.ui, t: key => key }));
+    assert.equal((html.match(/<select/g) ?? []).length, 3);
+    assert.match(html, /screenShareApply/);
+    assert.doesNotMatch(html, /startScreenShare|screenShareCodec|screenShareAudio|screenShareFrameRate/);
+    f.ui.adaptive.value = "off";
+    f.ui.preference.value = "detail";
+    f.ui.bitratePreset.value = "8";
+    assert.equal(await f.ui.applyLiveSettings(), false);
+    assert.equal(f.ui.settingsOpen.value, true);
+    assert.equal(f.storage.size, 0);
+    assert.equal(await f.ui.applyLiveSettings(), true);
+    assert.equal(f.ui.settingsOpen.value, false);
+    assert.equal(calls[1].autoDowngrade, false);
+    assert.equal(calls[1].maxBitrate, 8_000_000);
+    assert.equal(f.storage.get("webspeak:screen-share-preference"), "detail");
+    assert.equal(f.starts.length, 0);
   } finally { f.app.unmount(); }
 });
 
@@ -462,9 +541,10 @@ test("the localized settings component renders quality controls and hides a disa
       for (const enabled of [true, false]) {
         f.ui.delivery.screenShareGateway.value = enabled;
         const html = await renderToString(createSSRApp(Dialog, { model: f.ui, t: key => messages[key] ?? key }));
-        assert.equal((html.match(/<select/g) ?? []).length, 6);
+        assert.equal((html.match(/<select/g) ?? []).length, 7);
         assert.equal(html.includes(messages.screenShareGateway), enabled);
-        assert.equal((html.match(/type="checkbox"/g) ?? []).length, 1, "only automatic quality reduction is a checkbox");
+        assert.ok(html.includes(messages.screenShareAdaptiveFps) && html.includes(messages.screenShareBalanced));
+        assert.ok(html.includes(messages.screenShareAdaptiveOff) && html.includes(messages.screenShareAdaptiveNote));
         assert.ok(html.includes(messages.screenShareAdaptive));
         assert.ok(html.includes("4K") && html.includes("60 FPS") && html.includes("128 kbps"));
         assert.doesNotMatch(html, />screenShare[A-Z]/);

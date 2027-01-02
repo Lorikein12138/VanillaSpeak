@@ -6,7 +6,7 @@
       class="skin-trigger"
       :class="{ 'icon-only': iconOnly }"
       data-ws-part="skin.trigger"
-      :disabled="options.length === 0"
+      :disabled="options.length === 0 && !liteMode"
       :aria-label="menuLabel"
       :title="`${menuLabel}: ${selectedOption.label}`"
       aria-haspopup="listbox"
@@ -24,6 +24,12 @@
 
     <div v-if="open" v-fit-switcher class="skin-dropdown" data-ws-part="skin.menu" @click.stop>
       <div :id="menuId" class="skin-options" role="listbox" :aria-label="menuLabel">
+        <button v-if="liteMode" type="button" class="skin-option skin-lite" role="option" :aria-selected="false"
+          @click="close(); liteMode.enter()">
+          <Icon name="monitor" :size="16" />
+          <span>{{ liteMode.label }}</span>
+          <span class="lite-badge" lang="en" aria-hidden="true">New</span>
+        </button>
         <button
           v-for="option in options"
           :key="option.value"
@@ -66,6 +72,11 @@ import { vFitSwitcher } from "../services/switcher-placement.js";
 import { isBuiltinSkinId } from "../../../src/shared/skin-catalog.js";
 import { focusHostButton } from "../services/host-chrome.js";
 
+export interface LiteModeAction {
+  label: string;
+  enter(): void;
+}
+
 export interface SkinOption {
   value: string;
   label: string;
@@ -79,6 +90,7 @@ const props = defineProps<{
   libraryLabel?: string;
   iconOnly?: boolean;
   options: SkinOption[];
+  liteMode?: LiteModeAction;
 }>();
 
 const emit = defineEmits<{
@@ -146,6 +158,46 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocumentPointerD
 </script>
 
 <style scoped>
+.skin-option.skin-lite > .lite-badge {
+  flex: none;
+  margin-inline-start: auto;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  overflow: hidden;
+  border-radius: 10px;
+  padding: 0 7px 0 6px;
+  color: #fff;
+  background: linear-gradient(115deg, #00837f, #1463cc 55%, #7341ce);
+  box-shadow: 0 2px 6px #2563eb38, inset 0 1px 0 #ffffff50;
+  font: 750 11px/18px system-ui, sans-serif;
+  letter-spacing: .2px;
+}
+.lite-badge::before {
+  content: "";
+  width: 9px;
+  height: 10px;
+  background: #c4ffef;
+  clip-path: polygon(50% 0, 63% 36%, 100% 50%, 63% 64%, 50% 100%, 37% 64%, 0 50%, 37% 36%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lite-badge::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg, transparent 28%, #ffffff70, transparent 72%);
+    animation: lite-shine .85s ease-out .12s both;
+  }
+}
+@keyframes lite-shine {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+@media (forced-colors: active) {
+  .lite-badge { outline: 1px solid currentColor; }
+}
+
 .skin-switcher { position: relative; flex: none; color: var(--ink); }
 .skin-switcher.open { z-index: 52; }
 .skin-trigger, .skin-option {
@@ -172,6 +224,9 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocumentPointerD
   background: var(--selected);
 }
 .skin-dropdown {
+  max-height: min(70vh, 460px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   position: absolute; top: calc(100% + 7px); right: 0; display: grid; gap: 4px;
   min-width: 156px; max-width: calc(100vw - 32px); padding: 6px;
   color: var(--ink); background: var(--raised); border: 1px solid var(--rule);
@@ -183,7 +238,7 @@ onUnmounted(() => document.removeEventListener("pointerdown", onDocumentPointerD
 }
 .skin-options { display: grid; gap: 4px; }
 .skin-preferences { border-top-color: var(--rule); }
-.skin-option span { flex: 1; }
+.skin-option span:not(.lite-badge) { flex: 1; }
 @media (max-width: 899px) {
   .skin-trigger, .skin-option { min-height: 44px; }
 }

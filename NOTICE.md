@@ -26,6 +26,7 @@ WebSpeak 的版权及贡献归属原作者与贡献者。VanillaSpeak 的修改�
 
 - 2026-12-31 · VanillaSpeak 同步 WebSpeak [v0.3.9](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.3.9)（[源提交](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/a5ce8662fccab1d689a9482e9de5ebb6f5e3feba)），修复默认勾选“记住身份”时刷新页面可能更换 UID 的问题。VanillaSpeak adopted the upstream fix for restoring saved and imported TeamSpeak identities when the default remember setting is in effect.
 - 2026-12-31 · VanillaSpeak 采用 WebSpeak 的 [Pro 布局修复和首屏预编译](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/06cc76ed2c8e286345a5fbc1fa776dd925fcf25c)，保留本地配色和第三方皮肤授权流程。VanillaSpeak adapted upstream Pro layout fixes and first-paint precompilation while retaining its palette and third-party skin approval flow.
+- 2027-01-02 · VanillaSpeak 同步 WebSpeak [v0.4.0](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/releases/tag/v0.4.0)（[源提交](https://github.com/EchoSixHIYA/WebSpeak-client-for-TeamSpeak/commit/cd74865d176ae389fa681b707e0c1a4ff1ec5cb9)），采用轻量与兼容客户端、共享中调整画质和播放器释放修复，适配站点路由、品牌与 Pro 主题。VanillaSpeak adapted the upstream Lite clients, live screen sharing settings and player cleanup to its routing, branding and Pro themes.
 
 ## 贡献者 · Contributors
 

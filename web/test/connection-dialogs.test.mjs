@@ -13,6 +13,38 @@ before(async () => {
   ({ useWebClientConnection } = await vite.ssrLoadModule("/src/composables/useWebClientConnection.ts"));
 });
 after(async () => { await vite?.close(); });
+test("Vite serves the two Lite shells without a trailing slash and isolates only HTML Lite", async () => {
+  const { plainClient } = await vite.ssrLoadModule("/build/plain-client.ts");
+  const plugin = plainClient();
+  for (const configure of [plugin.configureServer, plugin.configurePreviewServer]) {
+    let middleware;
+    configure({ middlewares: { use(fn) { middleware = fn; } } });
+    for (const path of ["/lite", "/lite/plain", "/", "/lite/unknown", "/lite/plain/asset.css"]) {
+      const request = { url: path + "?channel=A%20B" };
+      const headers = new Map();
+      let continued = false;
+      middleware(request, { setHeader(key, value) { headers.set(key, value); } }, () => { continued = true; });
+      const entry = path === "/lite" || path === "/lite/plain";
+      assert.equal(request.url, path + (entry ? "/index.html" : "") + "?channel=A%20B");
+      assert.equal(headers.get("Cross-Origin-Embedder-Policy"), path === "/lite/plain" ? "require-corp" : undefined);
+      assert.equal(continued, true);
+    }
+  }
+});
+
+test("mode switches preserve explicit join links without forwarding credentials or reusing invitations", async () => {
+  const { clientModePath } = await vite.ssrLoadModule("/src/services/client-mode.ts");
+  const query = new URLSearchParams({
+    tsHost: "example.org", tsPort: "9987", channel: "Team A & B",
+    invite: "single-use", serverPassword: "private", identity: "private", redirect: "https://other.example",
+  });
+  const home = "/?tsHost=example.org&tsPort=9987&channel=Team+A+%26+B";
+  assert.equal(clientModePath("/lite/plain/", query, true), "/lite/plain" + home + "&invite=single-use");
+  assert.equal(clientModePath("/", query, false), home);
+  assert.equal(clientModePath("/lite/", new URLSearchParams("invite=used"), false), "/lite/");
+  assert.equal(clientModePath("/", new URLSearchParams(), true), "/");
+});
+
 function mount(t, { connected: initiallyConnected = false, channelDialog = false } = {}) {
   const scope = effectScope(), errors = ref(""), connected = ref(initiallyConnected), connecting = ref(false), calls = [], requests = [], connectCalls = [], disconnectCalls = [], toasts = [];
   const dialog = reactive({ open: channelDialog, channelId: channelDialog ? "2" : "", password: channelDialog ? "draft" : "", error: "", submitting: false });

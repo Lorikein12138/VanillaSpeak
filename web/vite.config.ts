@@ -1,5 +1,7 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { deploymentOrigin } from "../src/shared/deployment-origin.js";
+import { plainClient } from "./build/plain-client.js";
 import vue from "@vitejs/plugin-vue";
 import { bundledSkins } from "./build/bundled-skins.js";
 
@@ -10,6 +12,7 @@ export default defineConfig(({ mode }) => ({
   resolve: { dedupe: ["postcss", "postcss-selector-parser", "postcss-value-parser"] },
   plugins: [
     bundledSkins(),
+    plainClient(),
     vue(),
     {
       name: "validate-gateway-origin",
@@ -22,14 +25,13 @@ export default defineConfig(({ mode }) => ({
     },
   ],
   // Android's generated asset copies and Gradle reports are not web entries.
-  optimizeDeps: { entries: ["index.html"] },
+  optimizeDeps: { entries: ["index.html", "lite/index.html", "lite/plain/index.html"] },
   build: {
     rollupOptions: {
-      output: {
-        // Keep voice processing separate so its code can be cached across UI changes.
-        manualChunks(id) {
-          if (id.includes("/src/voice/")) return "voice";
-        },
+      input: {
+        app: fileURLToPath(new URL("./index.html", import.meta.url)),
+        lite: fileURLToPath(new URL("./lite/index.html", import.meta.url)),
+        plain: fileURLToPath(new URL("./lite/plain/index.html", import.meta.url)),
       },
     },
   },
