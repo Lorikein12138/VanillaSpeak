@@ -24,6 +24,9 @@ async function fixture(t: TestContext) {
   const staticDir = path.join(directory, "web");
   await mkdir(path.join(staticDir, "assets"), { recursive: true });
   await copyFile("web/index.html", path.join(staticDir, "index.html"));
+  await mkdir(path.join(staticDir, "lite/plain"), { recursive: true });
+  await writeFile(path.join(staticDir, "lite/index.html"), "compat");
+  await writeFile(path.join(staticDir, "lite/plain/index.html"), "plain");
   await writeFile(path.join(staticDir, "assets", "app.js"), "console.log('fixture')");
   await writeFile(path.join(staticDir, "assets", "app.css"), "body{color:red}");
   await copyFile("web/public/webspeak-icon.jpg", path.join(staticDir, "webspeak-icon.jpg"));
@@ -167,6 +170,27 @@ test("skin paint hints follow the instance default only on the public client", a
   }
   skinRegistry.getDefaultSkinId = async () => { throw new Error("directory unavailable"); };
   assert.equal((await request("/")).status, 200);
+});
+
+test("Lite shells keep join queries, isolate only the plain client and bypass the SPA skin hint", async t => {
+  const { request } = await fixture(t);
+  for (const [entry, shell] of [["/lite", "compat"], ["/lite/plain", "plain"]] as const) {
+    for (const suffix of ["", "/", "/index.html?channel=Lobby"]) {
+      const response = await request(entry + suffix);
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), shell);
+      assert.equal(response.headers.get("x-robots-tag"), noindex);
+      assert.equal(response.headers.get("cache-control"), shell === "plain" ? "no-cache" : "no-store");
+      assert.equal(response.headers.get("cross-origin-opener-policy"), shell === "plain" ? "same-origin" : null);
+      assert.equal(response.headers.get("cross-origin-embedder-policy"), shell === "plain" ? "require-corp" : null);
+    }
+  }
+  for (const route of ["/", "/join", "/admin", "/assets/app.js", "/api/health", "/lite/unknown", "/lite/plain/extra/index.html"]) {
+    const response = await request(route);
+    if (route.startsWith("/lite/")) assert.equal(response.status, 404);
+    assert.equal(response.headers.get("cross-origin-opener-policy"), null);
+    assert.equal(response.headers.get("cross-origin-embedder-policy"), null);
+  }
 });
 
 test("private and unknown routes suppress homepage SEO without disrupting resources or API", async t => {

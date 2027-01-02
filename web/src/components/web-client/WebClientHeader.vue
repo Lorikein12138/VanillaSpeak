@@ -9,6 +9,7 @@
         :preferences-label="appearanceCopy(language).preferences"
         :options="skinOptions"
         icon-only
+        :lite-mode="liteMode"
         @change="emit('skinChange', $event)"
         @preferences="emit('preferences', $event)"
       />
@@ -21,13 +22,14 @@
 import { ref } from "vue";
 import { appearanceCopy } from "../../i18n/appearance.js";
 import ProductBrand from "../ProductBrand.vue";
-import SkinSwitcher, { type SkinOption } from "../SkinSwitcher.vue";
+import SkinSwitcher, { type SkinOption, type LiteModeAction } from "../SkinSwitcher.vue";
 import LanguageSwitcher from "../LanguageSwitcher.vue";
 import type { Language } from "../../i18n/web-client.js";
 
 defineProps<{
   skinId: string;
   skinOptions: SkinOption[];
+  liteMode?: LiteModeAction;
   t: (key: string, variables?: Record<string, string | number>) => string;
 }>();
 const skinSwitcher = ref<InstanceType<typeof SkinSwitcher> | null>(null);

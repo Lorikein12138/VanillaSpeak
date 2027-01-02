@@ -4,6 +4,7 @@ import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promi
 import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
 import { createServer, resolveConfig } from "vite";
+import { plainClient } from "../build/plain-client.ts";
 import { computed, effectScope, nextTick, ref } from "vue";
 import { encodeVoiceBatch, encodeVoiceV5Frame } from "../../src/shared/voice-audio.ts";
 import { channelSoundUrl, channelSoundUrlFor, CHANNEL_SOUND_URLS, loadChannelSoundManifest } from "../src/voice/notification-sounds.ts";
@@ -280,13 +281,13 @@ function applyPlatformSignals(profile) {
   Object.assign(navigator, PLATFORM_SIGNALS[profile]);
 }
 
-function createVoiceWithPlatform(profile) {
+function createVoiceWithPlatform(profile, options = {}) {
   testPlatform = profile;
   voice?.stopMicrophoneTest();
   voice?.disconnect();
   voiceScope?.stop();
   voiceScope = effectScope();
-  voice = voiceScope.run(() => useVoiceWebSocket({ platform: profile }));
+  voice = voiceScope.run(() => useVoiceWebSocket({ platform: profile, ...options }));
   applyPlatformSignals(profile);
 }
 
@@ -306,6 +307,7 @@ before(async () => {
   replaceGlobal("AudioWorkletNode", class {});
   vite = await createServer({
     configFile: false,
+    plugins: [plainClient()],
     root: fileURLToPath(new URL("../", import.meta.url)),
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
@@ -952,6 +954,7 @@ test("legacy members without UIDs get fresh private scopes after departure and r
   const chat = chatView(t);
   chat.openPrivateChat(7);
   const before = chat.privateConversationKey.value;
+  assert.equal(before, voice.memberConversationKey(7));
   socket.receive({ type: "chatMessage", scope: "private", invokerId: 7, invokerName: "Legacy", message: "Old" });
   assert.equal(chat.visibleMessages.value.length, 1);
   socket.receive({ type: "memberLeave", id: 7 });
@@ -1089,6 +1092,184 @@ async function connectWebRtc({ negotiateOnly = false } = {}) {
   }
   return { socket, peer: TestPeer.instances.at(-1) };
 }
+
+test("plain HTML batches chat, bounds retained rows and cancels queued writes on server switch", async () => {
+  const { createVoiceSessionState } = await vite.ssrLoadModule("/src/voice/session-state.ts");
+  let updates = 0;
+  const session = createVoiceSessionState({
+    compact: true, selfId: () => 1, onMembersChanged() {}, onMemberRemoved() {},
+    onChatFlushed() { updates++; },
+  });
+  const receive = message => session.receive({ type: "chatMessage", invokerId: 2, invokerName: "Guest", scope: "channel", message });
+  for (let i = 0; i < 1000; i++) receive(String(i));
+  await nextTurn();
+  assert.equal(updates, 1);
+  assert.equal(session.chatMessages.length, 50);
+  assert.equal(session.chatMessages[0].message, "950");
+  receive("discard me");
+  session.reset();
+  await nextTurn();
+  assert.equal(updates, 1);
+  assert.equal(session.chatMessages.length, 0);
+  receive("new session");
+  await nextTurn();
+  assert.deepEqual(session.chatMessages.map(m => m.message), ["new session"]);
+  assert.equal(updates, 2);
+});
+
+async function plainAudio() {
+  navigator.language = "en";
+  const elements = new Map();
+  document.documentElement = {};
+  document.querySelectorAll = () => [];
+  document.getElementById = id => {
+    if (!elements.has(id)) elements.set(id, new TestAudioElement());
+    return elements.get(id);
+  };
+  const { createAudio } = await vite.ssrLoadModule("/src/plain/audio.ts");
+  return createAudio(() => {}, () => {});
+}
+
+test("plain HTML reuses a single muted microphone across peer replacement and releases it on exit", async t => {
+  const audio = await plainAudio();
+  const captures = [];
+  navigator.mediaDevices.getUserMedia = async () => {
+    const stream = microphoneStream();
+    captures.push(stream);
+    return stream;
+  };
+  const socket = new TestSocket("test");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    audio.preferences(true);
+    audio.connect(socket, { type: "connected" });
+    await nextTurn();
+    for (let i = 0; i < 3; i++) {
+      const offer = socket.messages.at(-1);
+      assert.equal(offer.type, "webrtcOffer");
+      audio.handle({ type: "webrtcAnswer", requestId: offer.requestId, payload: { sdp: { type: "answer", sdp: "answer" } } });
+      await nextTurn();
+      const peer = TestPeer.instances[i];
+      assert.equal(peer.sender.track, captures[0].track);
+      assert.equal(peer.sender.track.enabled, false);
+      assert.equal(captures.length, 1);
+      if (i === 2) break;
+      peer.connectionState = "disconnected";
+      peer.onconnectionstatechange();
+      t.mock.timers.tick(5_000);
+      await nextTurn();
+      assert.equal(peer.connectionState, "closed");
+    }
+    document.getElementById("mic").onclick();
+    assert.equal(captures[0].track.enabled, true);
+  } finally {
+    audio.stop();
+  }
+  assert.equal(captures[0].track.stopped, 1);
+  assert.equal(captures[0].track.onended, null);
+});
+
+test("plain HTML retries an ended microphone and discards a late permission result after exit", async () => {
+  const audio = await plainAudio();
+  const first = microphoneStream();
+  const late = microphoneStream();
+  const request = deferred();
+  navigator.mediaDevices.getUserMedia = async () => first;
+  audio.connect(new TestSocket("test"), { type: "connected" });
+  await nextTurn();
+  first.track.readyState = "ended";
+  first.track.onended();
+  assert.equal(TestPeer.instances[0].connectionState, "closed");
+  navigator.mediaDevices.getUserMedia = () => request.promise;
+  document.getElementById("mic").onclick();
+  audio.stop();
+  request.resolve(late);
+  await nextTurn();
+  assert.equal(late.track.stopped, 1);
+  assert.equal(TestPeer.instances.length, 1);
+});
+
+test("plain HTML cancels pending capture when negotiation fails before permission resolves", async () => {
+  const audio = await plainAudio();
+  const request = deferred();
+  const late = microphoneStream();
+  navigator.mediaDevices.getUserMedia = () => request.promise;
+  audio.connect(new TestSocket("test"), { type: "connected" });
+  audio.handle({ type: "webrtcError", code: "WEBRTC_DISABLED" });
+  request.resolve(late);
+  await nextTurn();
+  assert.equal(late.track.stopped, 1);
+  assert.equal(TestPeer.instances.length, 0);
+  audio.stop();
+});
+
+test("Lite sends the PC microphone directly, honors mute and releases the native track", async () => {
+  createVoiceWithPlatform("desktop", { minimalAudio: true, compactSession: true });
+  const stream = microphoneStream();
+  navigator.mediaDevices.getUserMedia = async () => stream;
+  const { peer } = await connectWebRtc();
+  assert.equal(peer.sender.track, stream.track);
+  assert.equal(voice.noiseSuppressionMode.value, "browser");
+  assert.equal(voice.notificationSoundsEnabled.value, false);
+  assert.equal(AudioContextStub.instances.length, 0);
+  voice.setMicrophoneMuted(true);
+  assert.equal(stream.track.enabled, false);
+  voice.setMicrophoneMuted(false);
+  assert.equal(stream.track.enabled, true);
+  voice.disconnect();
+  assert.equal(stream.track.stopped, 1);
+  assert.equal(peer.connectionState, "closed");
+  assert.equal(voice.sessionTrace.snapshot().length, 0);
+});
+
+test("Lite starts compatibility audio only on WebRTC failure, with one microphone acquisition", async () => {
+  createVoiceWithPlatform("desktop", { minimalAudio: true });
+  const stream = microphoneStream();
+  let requests = 0;
+  navigator.mediaDevices.getUserMedia = async () => { requests++; return stream; };
+  const { peer, socket } = await connectWebRtc();
+  peer.connectionState = "failed";
+  peer.onconnectionstatechange();
+  await nextTurn();
+  assertCompatibilityAudio(socket);
+  assert.equal(requests, 1);
+  voice.disconnect();
+  assert.equal(stream.track.stopped, 1);
+});
+
+test("Lite bounds received and sent messages, drafts and unused event data across sessions", async t => {
+  createVoiceWithPlatform("desktop", { compactSession: true, minimalAudio: true });
+  const { socket } = await connectWebRtc();
+  const currentChannel = ref({ id: "1", parentID: "0", name: "Lobby" });
+  const chat = chatView(t, { ephemeral: true, currentChannel });
+  socket.receive({ type: "channelList", channels: [{ ...currentChannel.value, members: [
+    { id: 1, nickname: "Me" }, { id: 2, nickname: "Other", avatar: "data:image/png;base64,AAAA" },
+  ] }] });
+  assert.equal(voice.members.length, 2);
+  assert.equal(voice.members[1].avatar, undefined);
+  for (let i = 0; i < 1000; i++) {
+    socket.receive({ type: "chatMessage", invokerId: 2, invokerName: "Other", message: String(i), scope: "channel" });
+    socket.receive({ type: "serverEvent", event: { kind: "channelEnter", message: String(i), timestamp: i + 1 } });
+    socket.receive({ type: "pokeReceived", invokerId: 2, invokerName: "Other", message: "Ping" });
+  }
+  const sent = voice.sendServerMessage("last");
+  socket.receive({ type: "commandCompleted", requestId: socket.messages.at(-1).requestId });
+  await sent;
+  assert.equal(voice.chatMessages.length, 50);
+  assert.equal(voice.chatMessages[0].message, "951");
+  assert.equal(voice.chatMessages.at(-1).message, "last");
+  assert.equal(voice.serverEvents.length + voice.pokeNotifications.length + voice.channelActivity.length, 0);
+  for (let i = 1; i < 30; i++) {
+    chat.messageDraft.value = "draft " + i;
+    currentChannel.value = { ...currentChannel.value, id: String(i + 1) };
+  }
+  currentChannel.value = { ...currentChannel.value, id: "29" };
+  assert.equal(chat.messageDraft.value, "draft 29");
+  currentChannel.value = { ...currentChannel.value, id: "1" };
+  assert.equal(chat.messageDraft.value, "");
+  voice.disconnect();
+  assert.equal(voice.chatMessages.length + voice.members.length + voice.channels.length, 0);
+});
 
 test("background calls automatically send the existing raw mic and preserve mute", async () => {
   const stream = microphoneStream();
@@ -5557,6 +5738,31 @@ test("a split frontend requests synthesized prompts from the gateway even withou
   }));
   assert.equal(prompts.channelSoundUrlFor("channel-enter", manifest), gateway + custom);
   assert.equal(prompts.defaultChannelPromptUrl("en", "channel-enter"), gateway + "/api/channel-sounds/default/v1/en/channel-enter.wav");
+});
+
+test("mode switches stop carrying an invite once the server issues a ticket, even if the socket fails", async t => {
+  const { split } = await splitGateway(t);
+  const { createVoiceConnection } = await split.ssrLoadModule("/src/voice/connection.ts");
+  const { clientModePath } = await split.ssrLoadModule("/src/services/client-mode.ts");
+  const query = new URLSearchParams("invite=once&channel=Lobby");
+  const events = [];
+  const connection = createVoiceConnection({
+    onSocket() {},
+    onTicketIssued() { query.delete("invite"); events.push("issued"); },
+    onFailure({ code }) { events.push(code); },
+  });
+  t.after(() => connection.stop());
+  const join = JSON.stringify({ invite: "once" });
+  globalThis.fetch = async () => ({ ok: false, json: async () => ({ code: "NICKNAME_REQUIRED" }) });
+  connection.start(join, Promise.resolve());
+  await nextTurn();
+  assert.equal(clientModePath("/lite/", query, true), "/lite/?channel=Lobby&invite=once");
+
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ ticket: "issued", voiceEndpoint: "ftp://invalid.example" }) });
+  connection.start(join, Promise.resolve());
+  await nextTurn();
+  assert.deepEqual(events, ["NICKNAME_REQUIRED", "issued", "VOICE_GATEWAY_UNAVAILABLE"]);
+  assert.equal(clientModePath("/lite/", query, true), "/lite/?channel=Lobby");
 });
 
 test("a split web build routes tickets and sockets to the gateway and leaves bundled assets local", async t => {

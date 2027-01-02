@@ -1,4 +1,5 @@
 import express from "express";
+import { plainEntryHeaders } from "../shared/plain-entry.js";
 import type { SiteSettingsService } from "../admin/site-settings-service.js";
 import type { SkinRegistry } from "../admin/skin-registry.js";
 import { readFile } from "node:fs/promises";
@@ -95,6 +96,10 @@ export function registerSeoFrontend(
   });
   if (!staticDir) return;
 
+  const litePages = new Map([
+    ["/lite", "lite/index.html"],
+    ["/lite/plain", "lite/plain/index.html"],
+  ]);
   const serveStatic = express.static(staticDir, { index: false, redirect: false });
   app.use(async (request, response, next) => {
     if (request.method !== "GET" && request.method !== "HEAD") return next();
@@ -108,18 +113,24 @@ export function registerSeoFrontend(
       response.set("Cache-Control", "no-store").location(canonicalPage + query).status(308).end();
       return;
     }
-    if (SPA_PAGES.has(page)) {
+    const liteEntry = litePages.get(page.replace(/\/(?:index\.html)?$/, ""));
+    if (liteEntry || SPA_PAGES.has(page)) {
       const language = preferredLanguage(request.get("Accept-Language"));
       const home = page === "/" && query.length <= 1 ? safeSettings(getSettings).previews[language] : undefined;
       response.set("Cache-Control", "no-store").vary("Accept-Language");
       response.set("X-Robots-Tag", home?.indexable ? INDEX : NOINDEX);
       try {
         const [shell, skinId] = await Promise.all([
-          readFile(path.join(staticDir, "index.html"), "utf8"),
+          readFile(path.join(staticDir, liteEntry ?? "index.html"), "utf8"),
           (page === "/" || page === "/join") ? skins?.getDefaultSkinId().catch(() => undefined) : undefined,
         ]);
         let favicon = DEFAULT_BRANDING_URL;
         try { favicon = service.getBranding().favicon.url; } catch { /* retain the default icon */ }
+        if (liteEntry) {
+          if (liteEntry === "lite/plain/index.html") response.set(plainEntryHeaders);
+          response.type("html").send(shell.replace('href="data:,"', () => `href="${escapeMarkup(favicon)}"`));
+          return;
+        }
         // Hint only the public client. The catalog still authorizes the actual selection.
         const html = skinId && /^[a-z0-9.-]{1,128}$/.test(skinId)
           ? shell.replace('name="webspeak-default-skin" content=""', `name="webspeak-default-skin" content="${skinId}"`)

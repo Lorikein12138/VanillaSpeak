@@ -53,8 +53,8 @@ export function bundledSkins(): Plugin {
       this.addWatchFile(archive(entry));
       return "export default " + JSON.stringify(await get(entry)) + ";";
     },
-    async transformIndexHtml(html, ctx) {
-      if (!ctx.filename.replaceAll("\\", "/").endsWith("/index.html")) return html;
+    async transformIndexHtml(html) {
+      if (!html.includes('name="webspeak-default-skin"')) return html;
       const colors: Record<string, string> = {};
       for (const entry of packs.values()) {
         const canvas = (await get(entry)).themeData?.color?.canvas;

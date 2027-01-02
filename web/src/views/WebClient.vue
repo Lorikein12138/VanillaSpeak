@@ -6,6 +6,7 @@
     v-model:language="language"
     :skin-id="headerSkinId"
     :skin-options="skinOptions"
+    :lite-mode="liteMode"
     :t="translate"
     @skin-change="onSkinChange"
     @language-change="persistLanguage"
@@ -429,6 +430,7 @@
             :menu-label="t('skinSelector')"
             :preferences-label="appearanceCopy(language).preferences"
             :options="skinOptions"
+            :lite-mode="liteMode"
             @change="onSkinChange"
             @preferences="openExtensionPreferences"
           />
@@ -973,6 +975,7 @@
             :menu-label="t('skinSelector')"
             :preferences-label="appearanceCopy(language).preferences"
             :options="skinOptions"
+            :lite-mode="liteMode"
             @change="onSkinChange"
             @preferences="openExtensionPreferences"
           />
@@ -1330,6 +1333,7 @@
               :preferences-label="appearanceCopy(language).preferences"
               :options="skinOptions"
               icon-only
+              :lite-mode="liteMode"
               @change="onSkinChange"
               @preferences="openExtensionPreferences"
             />
@@ -1762,6 +1766,7 @@
           :menu-label="t('skinSelector')"
           :preferences-label="appearanceCopy(language).preferences"
           :options="skinOptions"
+          :lite-mode="liteMode"
           @change="onSkinChange"
           @preferences="openExtensionPreferences"
         />
@@ -2085,6 +2090,7 @@ import { usePublicSkin } from "../composables/usePublicSkin.js";
 import { REMEMBER_IDENTITY_KEY, useWebClientIdentity } from "../composables/useWebClientIdentity.js";
 import LanguageSwitcher from "../components/LanguageSwitcher.vue";
 import { bundledSkinLabel } from "../i18n/bundled-skins.js";
+import { clientModePath } from "../services/client-mode.js";
 import SkinSwitcher, { type SkinOption } from "../components/SkinSwitcher.vue";
 import { useWebClientChat } from "../composables/useWebClientChat.js";
 import { useWebClientAudioControls } from "../composables/useWebClientAudioControls.js";
@@ -2229,6 +2235,7 @@ const {
   startAccompaniment,
   stopAccompaniment,
   startScreenShare,
+  updateScreenShareQuality,
   stopScreenShare,
   joinScreenShare,
   leaveScreenShare,
@@ -2239,7 +2246,10 @@ const {
   createInvite,
   measureVoiceAudioStatus,
   sessionTrace,
-} = useVoiceWebSocket({ platform: () => platformProfile.value });
+} = useVoiceWebSocket({
+  platform: () => platformProfile.value,
+  onTicketIssued: () => query.delete("invite"),
+});
 const performance = {
   ...useWebClientPerformance(computed(() => voiceState.connected), measureVoiceAudioStatus, sessionTrace),
   transport: voiceTransport,
@@ -2525,6 +2535,16 @@ const sidebarDockActive = computed(() => builtinWorkspace.value && wideWorkspace
 function closeStagePlugin() {
   pluginPanelRef.value?.close();
 }
+const liteMode = computed(() => ({
+  label: t("liteMode"),
+  enter() {
+    const busy = voiceState.connected || voiceConnectionBusy.value;
+    if (busy && !window.confirm(t("modeChangeConfirm"))) return;
+    const url = clientModePath("/lite/plain/", query, Boolean(inviteToken.value) && !busy && !voiceState.reconnectFailed);
+    doDisconnect(false);
+    window.location.assign(url);
+  },
+}));
 const skinOptions = computed<SkinOption[]>(() => [
   { value: BUILTIN_LIGHT_SKIN, label: appearanceCopy(language.value).day, icon: "sun" },
   { value: BUILTIN_DARK_SKIN, label: appearanceCopy(language.value).night, icon: "moon" },
@@ -2692,7 +2712,8 @@ function persistLanguage() {
 
 const screenShareControls = useWebClientScreenShare({
   streams: screenShareStreams,
-  delivery: { screenShareGateway, screenShareRoute, screenShareCanAssist, screenShareAssisting, setScreenShareAssist, screenShareWebRtcStats },
+  delivery: { screenShareGateway, screenShareRoute, screenShareCanAssist, screenShareAssisting, setScreenShareAssist, screenShareWebRtcStats,
+    screenShareActive, updateScreenShareQuality },
   viewing: screenShareViewing,
   viewingStreamId: screenShareViewingStreamId,
   remoteStream: screenShareRemoteStream,
@@ -2747,6 +2768,7 @@ const memberControls = useWebClientMembers({
 });
 const { away, memberMenu, clearWhisperTargets, isSpeaking, openMemberMenu, openMemberActions, setAutomaticAway } = memberControls;
 const chat = useWebClientChat({
+  memberConversationKey,
   messages: chatMessages,
   members,
   currentChannel,
@@ -3553,6 +3575,7 @@ const skinPluginWidgets = {
     class: "skin-switcher",
     menuLabel: t("skinSelector"),
     options: skinOptions.value,
+    liteMode: liteMode.value,
     onChange: onSkinChange,
   }),
   "app.language-switcher": () => h(LanguageSwitcher, {

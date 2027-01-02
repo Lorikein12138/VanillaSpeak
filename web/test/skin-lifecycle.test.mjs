@@ -312,10 +312,20 @@ test("warming respects the explicit v2 choice, saved themes and public page boun
   assert.deepEqual(calls, ["official.modern-dark", "official.modern-light"]);
 });
 
+test("Vite leaves the Vue and plain Lite shells free of first-paint skin scripts", async () => {
+  for (const entry of ["lite/index.html", "lite/plain/index.html"]) {
+    const shell = await readFile(new URL("../" + entry, import.meta.url), "utf8");
+    assert.equal(await bundledPlugin.transformIndexHtml(shell, { filename: "/" + entry }), shell, entry);
+  }
+});
+
 test("Vite emits only release skins and paints their own canvas only on public client routes", async () => {
   const { default: loaders } = await vite.ssrLoadModule("virtual:webspeak-skins");
   assert.deepEqual([...loaders.keys()], ["official.modern-light", "official.modern-dark"]);
-  const [script] = await bundledPlugin.transformIndexHtml("", { filename: "/index.html" });
+  const shell = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  const tags = await bundledPlugin.transformIndexHtml(shell, { filename: "/index.html" });
+  assert.ok(Array.isArray(tags), "the main client must receive a first-paint script");
+  const [script] = tags;
   const paint = pathname => {
     const style = {};
     const document = { documentElement: { style }, querySelector: () => null };

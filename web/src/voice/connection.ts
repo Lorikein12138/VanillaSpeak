@@ -8,6 +8,8 @@ export interface ConnectionFailure {
 
 interface ConnectionOptions {
   onSocket(socket: WebSocket | null): void;
+  /** Managed invitations are consumed when the ticket is issued, before the socket handshake. */
+  onTicketIssued?(): void;
   onSocketOpen?(): void;
   onMessage(message: unknown): void;
   onAudio(frame: Uint8Array): void;
@@ -118,6 +120,7 @@ export function createVoiceConnection(options: ConnectionOptions) {
       // TeamSpeak handshake, which has its own gateway connection policy.
       clearDeadline(record);
       record.controller = null;
+      options.onTicketIssued?.();
       openSocket(record, result.ticket, typeof result.voiceEndpoint === "string" ? result.voiceEndpoint : undefined);
     } catch (cause) {
       fail(record, { code: "REQUEST_FAILED", cause });
